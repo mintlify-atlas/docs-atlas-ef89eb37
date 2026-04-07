@@ -1,0 +1,147 @@
+---
+title: "byterator.hpp"
+description: "A random-access iterator over raw memory that provides safe, type-punning-free reads and writes of arbitrary integer types."
+---
+
+```cpp
+#include <stdx/byterator.hpp>
+```
+
+`stdx::byterator` is a random-access iterator whose `value_type` is
+`std::byte`. It wraps any contiguous iterator over a trivially-copyable type
+and adds typed read/write helpers that use `memcpy` internally, making them
+safe from undefined behaviour even when accessing unaligned data.
+
+---
+
+## Motivation
+
+Pointer casts over raw byte arrays lead to undefined behaviour:
+
+```cpp
+std::uint8_t const table[1024];
+
+std::uint8_t  v8  = *table;
+std::uint16_t v16 = *reinterpret_cast<std::uint16_t const*>(&table[1]); // UB!
+```
+
+`byterator` eliminates this pattern while keeping the code readable.
+
+---
+
+## Construction
+
+```cpp
+std::uint8_t const table[1024];
+auto i = stdx::byterator{std::begin(table)};
+```
+
+The deduction guide accepts any random-access iterator whose `value_type` is
+trivially copyable. The resulting `byterator` carries the `const`-ness of the
+pointed-to element type.
+
+<Note>
+  A `byterator` constructed from a `const` iterator (or an iterator over a
+  `const` element type) produces a read-only `byterator`. Write operations are
+  only available on mutable `byterator`s.
+</Note>
+
+---
+
+## Using as a standard iterator
+
+A `byterator` satisfies all
+[`RandomAccessIterator`](https://en.cppreference.com/w/cpp/named_req/RandomAccessIterator)
+requirements and can be used anywhere a `std::byte` random-access iterator is
+expected.
+
+```cpp
+std::uint8_t const table[1024];
+
+for (auto i = stdx::byterator{std::begin(table)};
+     i != std::end(table); ++i) {
+    std::byte b = *i;
+    // ...
+}
+```
+
+All arithmetic (`+`, `-`, `+=`, `-=`, `++`, `--`, `[]`) and comparison
+operators (`==`, `!=`, `<=>`) are provided.
+
+---
+
+## Typed reads
+
+### Convenience functions
+
+Each function reads a value of a fixed width and, for `read*`, advances the
+iterator by the same number of bytes.
+
+```cpp
+// 8-bit
+auto v8  = i.peeku8();   // read std::uint8_t  (no advance)
+     v8  = i.readu8();   // read std::uint8_t  + advance 1 byte
+i.advanceu8();           // advance 1 byte only
+
+// 16-bit
+auto v16 = i.peeku16();
+     v16 = i.readu16();
+i.advanceu16();
+
+// 32-bit
+auto v32 = i.peeku32();
+     v32 = i.readu32();
+i.advanceu32();
+
+// 64-bit
+auto v64 = i.peeku64();
+     v64 = i.readu64();
+i.advanceu64();
+```
+
+### Template functions
+
+The underlying function templates give full control over the storage type and
+the return type independently.
+
+```cpp
+// Read a std::uint16_t (2 bytes) and return it as std::uint16_t
+auto v1 = i.read<std::uint16_t>();
+
+// Read a std::uint8_t (1 byte) but return the value as std::uint16_t
+auto v2 = i.read<std::uint8_t, std::uint16_t>();
+
+// Read a 1-byte value and convert to an enum with a larger underlying type
+enum struct E : std::uint32_t { A, B, C };
+auto v3 = i.read<std::uint8_t, E>();
+```
+
+`peek<V, R>()` is identical to `read<V, R>()` but does not advance the
+iterator.
+
+---
+
+## Typed writes
+
+```cpp
+std::uint8_t table[1024];
+auto i = stdx::byterator{std::begin(table)};
+
+i.writeu8(0xABu);          // write 1 byte, advance 1
+i.writeu16(0x1234u);       // write 2 bytes, advance 2
+i.writeu32(0xDEADBEEFu);   // write 4 bytes, advance 4
+i.writeu64(0xCAFEBABE0000u); // write 8 bytes, advance 8
+```
+
+The generic `write(v)` template deduces the storage width from `sizeof(v)`.
+
+---
+
+## Summary of member functions
+
+| Function               | Bytes accessed | Advances |
+| ---------------------- | -------------- | -------- |
+| `peeku8()` / `peek<V>()` | `sizeof(V)` | No  |
+| `readu8()` / `read<V>()` | `sizeof(V)` | Yes |
+| `advanceu8()` / `advance<V>()` | — | Yes (`sizeof(V)`) |
+| `writeu8(v)` / `write(v)` | `sizeof(v)` | Yes |

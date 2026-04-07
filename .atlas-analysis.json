@@ -1,0 +1,133 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "stdx - C++ Standard Extensions",
+  "projectDescription": "A header-only C++ library that polyfills standard library features from later C++ versions and adds useful non-standard utilities, all in the stdx namespace.",
+  "theme": "luma",
+  "primaryColor": "#0464b4",
+  "lightColor": null,
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "compiler-support"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/polyfills",
+              "guides/compile-time-programming",
+              "guides/containers",
+              "guides/error-handling"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Standard Polyfills",
+            "pages": [
+              "api/algorithm",
+              "api/atomic",
+              "api/bit",
+              "api/functional",
+              "api/iterator",
+              "api/memory",
+              "api/numeric",
+              "api/optional",
+              "api/ranges",
+              "api/span",
+              "api/type-traits"
+            ]
+          },
+          {
+            "group": "Compile-Time Utilities",
+            "pages": [
+              "api/concepts",
+              "api/ct-string",
+              "api/ct-conversions",
+              "api/ct-format",
+              "api/static-assert"
+            ]
+          },
+          {
+            "group": "Containers",
+            "pages": [
+              "api/bitset",
+              "api/atomic-bitset",
+              "api/cx-vector",
+              "api/cx-set",
+              "api/cx-map",
+              "api/cx-queue",
+              "api/intrusive-list"
+            ]
+          },
+          {
+            "group": "Tuple & Metaprogramming",
+            "pages": [
+              "api/tuple",
+              "api/tuple-algorithms",
+              "api/for-each-n-args",
+              "api/function-traits"
+            ]
+          },
+          {
+            "group": "Miscellaneous Utilities",
+            "pages": [
+              "api/utility",
+              "api/compiler",
+              "api/panic",
+              "api/udls",
+              "api/byterator",
+              "api/cached",
+              "api/rollover"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Header-only library with no runtime overhead",
+    "Polyfills C++20/23/26 standard library features for earlier C++ versions",
+    "Compact optional<T> using tombstone traits to avoid extra bool storage",
+    "Compile-time strings (ct_string) usable as non-type template parameters",
+    "Faster-compiling tuple implementation with extended fold/join operations",
+    "Fixed-capacity constexpr containers: cx_vector, cx_set, cx_map, cx_queue",
+    "Atomic bitset for lock-free bit manipulation",
+    "Intrusive linked lists with no allocations",
+    "Rich type traits and concepts for metaprogramming",
+    "CPM/CMake integration for easy consumption"
+  ],
+  "publicApiSurface": [
+    "stdx::optional<T> with tombstone_traits",
+    "stdx::tuple, stdx::make_tuple, stdx::forward_as_tuple",
+    "stdx::ct_string, stdx::cts_t, _cts/_ctst UDLs",
+    "stdx::cx_vector<T, N>, stdx::cx_set<T, N>, stdx::cx_map<K, V, N>",
+    "stdx::cx_queue<T, N>, stdx::cx_multimap<K, V, N>",
+    "stdx::atomic_bitset<N>",
+    "stdx::bitset<N>",
+    "stdx::intrusive_list, stdx::intrusive_forward_list",
+    "stdx::span (C++20 polyfill)",
+    "stdx::for_each, stdx::transform, stdx::for_each_n",
+    "stdx::bind_front, stdx::bind_back, stdx::safe_identity",
+    "stdx::concepts: callable, complete, has_trait, same_as_unqualified",
+    "stdx::type_list, stdx::value_list, stdx::template_for_each",
+    "stdx::type_map, stdx::type_lookup_t, stdx::value_lookup_v",
+    "stdx::panic, stdx::ct<>, stdx::overload, stdx::unreachable",
+    "stdx::cached<T>, stdx::call_by_need<T>",
+    "stdx::rollover<T>, stdx::latched<T>",
+    "stdx::byterator",
+    "stdx::function_traits<F>",
+    "stdx::for_each_n_args"
+  ]
+}

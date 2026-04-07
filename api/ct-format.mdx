@@ -1,0 +1,172 @@
+---
+title: "ct_format.hpp"
+description: "Compile-time string formatting with fmtlib-compatible format strings"
+---
+
+## Overview
+
+`ct_format.hpp` provides `ct_format`, a compile-time string-formatting facility. Format strings are template arguments; arguments that are available at compile time are formatted into the string at compile time. Runtime arguments are carried in a tuple and formatted later.
+
+```cpp
+#include <stdx/ct_format.hpp>
+```
+
+<Note>
+Like [`ct_string`](/api/ct-string), `ct_format` is available only in C++20 and later.
+</Note>
+
+<Note>
+Compile-time formatting is done with [fmtlib](https://github.com/fmtlib/fmt) and supports the same formatting DSL. Positional arguments are **not** supported.
+</Note>
+
+<Warning>
+On freestanding implementations, format specifiers are limited to `{}` and `{:x}`.
+</Warning>
+
+---
+
+## `format_result`
+
+The return type of `ct_format` is a `stdx::format_result`. It contains:
+
+- **`str`** — the compile-time string portion, wrapped in a `cts_t`.
+- **`args`** — a `stdx::tuple` of remaining runtime arguments.
+
+```cpp
+template <typename Str, typename Args, typename NamedArgs>
+struct format_result {
+    Str str;
+    Args args;
+};
+```
+
+A `format_result` with an empty `args` tuple is implicitly convertible to `ct_string` and can also be explicitly converted with unary `operator+`.
+
+---
+
+## `ct_format`
+
+```cpp
+template <ct_string Fmt,
+          template <typename T, T...> typename Output = /* default */>
+constexpr auto ct_format = [](auto&&... args) { /* ... */ };
+```
+
+`ct_format` is a variable template holding a lambda. It takes the format string as a template argument and the values to format as regular function arguments.
+
+The number of format specifiers in `Fmt` must match the number of arguments (enforced at compile time).
+
+### Mixed compile-time and runtime arguments
+
+```cpp
+auto s = stdx::ct_format<"Hello {} {}">(42, 17);
+// s == stdx::format_result{"Hello {} {}"_ctst, stdx::tuple{42, 17}}
+```
+
+When a value is compile-time available, wrap it in `CX_VALUE(...)` so it gets formatted into the string immediately:
+
+```cpp
+auto s = stdx::ct_format<"Hello {} {}">(CX_VALUE(42), 17);
+// s == stdx::format_result{"Hello 42 {}"_ctst, stdx::tuple{17}}
+```
+
+### All compile-time arguments
+
+When every argument is wrapped in `CX_VALUE`, `args` is empty:
+
+```cpp
+auto s = stdx::ct_format<"Hello {} {}">(CX_VALUE(42), CX_VALUE(17));
+// s == stdx::format_result{"Hello 42 17"_ctst, stdx::tuple{}}
+```
+
+A `format_result` with no runtime arguments is implicitly convertible to `ct_string`, and can be used wherever a `ct_string` NTTP is expected:
+
+```cpp
+template <stdx::ct_string S> auto f() { /* ... */ }
+
+f<stdx::ct_format<"Hello {}">(CX_VALUE(42))>(); // equivalent to f<"Hello 42">()
++stdx::ct_format<"Hello {}">(CX_VALUE(42));      // equivalent to stdx::ct_string{"Hello 42"}
+```
+
+<Warning>
+Applying unary `operator+` to a `format_result` that still has runtime arguments in its tuple is a compilation error.
+</Warning>
+
+### Types and enumerator values
+
+Types and compile-time enum values passed via `CX_VALUE` are stringified automatically using [`type_as_string` and `enum_as_string`](/api/ct-conversions):
+
+```cpp
+enum struct E { value };
+
+auto s = stdx::ct_format<"Hello {} {}">(CX_VALUE(int), CX_VALUE(E::value));
+// s == stdx::format_result{"Hello int value"_ctst, stdx::tuple{}}
+```
+
+### Nested `format_result`
+
+When a `format_result` is itself passed as a compile-time argument, its string and argument tuple are collapsed into the outer result:
+
+```cpp
+constexpr static auto a = stdx::ct_format<"The answer is {}">(42);
+// a == stdx::format_result{"The answer is {}"_ctst, stdx::tuple{42}}
+
+constexpr static auto q = stdx::ct_format<"{}. But what is the question?">(CX_VALUE(a));
+// q == stdx::format_result{"The answer is {}. But what is the question?"_ctst, stdx::tuple{42}}
+```
+
+---
+
+## `STDX_CT_FORMAT` macro
+
+`STDX_CT_FORMAT` is a convenience macro that automatically wraps compile-time-friendly arguments in `CX_VALUE`, so you do not need to do this manually.
+
+```cpp
+#define STDX_CT_FORMAT(S, ...)
+```
+
+Arguments that are compile-time-friendly are wrapped automatically; arguments that are not are left as runtime arguments.
+
+### Compile-time-friendly things include
+
+- `constexpr static` variables
+- `const` integral variables
+- Template arguments
+- Literals
+- Types
+
+### Examples
+
+```cpp
+auto s = STDX_CT_FORMAT("Hello {} {}", 42, int);
+// equivalent to: stdx::ct_format<"Hello {} {}">(CX_VALUE(42), CX_VALUE(int))
+// s == stdx::format_result{"Hello 42 int"_ctst, stdx::tuple{}}
+```
+
+When an argument is not available at compile time, it becomes a runtime argument:
+
+```cpp
+auto x = 42;
+auto s = STDX_CT_FORMAT("Hello {} {}", x, int);
+// equivalent to: stdx::ct_format<"Hello {} {}">(x, CX_VALUE(int))
+// s == stdx::format_result{"Hello {} int"_ctst, stdx::tuple{x}}
+```
+
+---
+
+## `num_fmt_specifiers`
+
+```cpp
+template <ct_string Fmt>
+constexpr auto num_fmt_specifiers = /* count of {} specifiers in Fmt */;
+```
+
+A compile-time constant equal to the number of format specifiers in the format string `Fmt`. Useful for static assertions or template metaprogramming over format strings.
+
+---
+
+## Related
+
+- [`ct_string`](/api/ct-string) — the string type produced by formatting
+- [`ct_conversions`](/api/ct-conversions) — type and enum stringification used internally by `ct_format`
+- [`static-assert`](/api/static-assert) — uses `ct_format` to produce formatted compile-time error messages

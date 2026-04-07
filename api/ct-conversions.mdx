@@ -1,0 +1,83 @@
+---
+title: "ct_conversions.hpp"
+description: "Compile-time utilities for obtaining string representations of type names and enumerator names"
+---
+
+## Overview
+
+`ct_conversions.hpp` provides two `consteval` functions for obtaining compile-time string representations of type names and enumerator values. Both functions return a `std::string_view` pointing into the compiler's internal function-name string, so they are valid only in constant-evaluation contexts.
+
+```cpp
+#include <stdx/ct_conversions.hpp>
+```
+
+<Note>
+These functions are supported on Clang and GCC. On other compilers a `static_assert` will fire at compile time.
+</Note>
+
+---
+
+## `type_as_string`
+
+```cpp
+template <typename T>
+consteval auto type_as_string() -> std::string_view;
+```
+
+Returns a `std::string_view` of the human-readable name of type `T` as the compiler sees it, extracted from `__PRETTY_FUNCTION__`.
+
+```cpp
+constexpr auto name = stdx::type_as_string<int>();
+// name == "int"
+
+constexpr auto name2 = stdx::type_as_string<std::vector<float>>();
+// name2 == "std::vector<float>"
+```
+
+<Note>
+The exact string returned is compiler-dependent and reflects the compiler's internal type name, including any namespace qualifications and template arguments.
+</Note>
+
+---
+
+## `enum_as_string`
+
+```cpp
+template <auto E>
+consteval auto enum_as_string() -> std::string_view;
+```
+
+Returns a `std::string_view` of the unqualified enumerator name of the compile-time enum value `E`. Scope qualifications (e.g. the class name for a scoped enum) are stripped.
+
+```cpp
+enum struct Color { red, green, blue };
+
+constexpr auto name = stdx::enum_as_string<Color::blue>();
+// name == "blue"
+```
+
+```cpp
+enum Direction { north, south, east, west };
+
+constexpr auto name = stdx::enum_as_string<north>();
+// name == "north"
+```
+
+<Note>
+Like `type_as_string`, the raw value is extracted from `__PRETTY_FUNCTION__` and is therefore compiler-dependent. Scoped-enum qualifier stripping (`ClassName::`) is performed by `enum_as_string`.
+</Note>
+
+---
+
+## Usage with `ct_format`
+
+These functions integrate naturally with [`ct_format`](/api/ct-format) for producing compile-time formatted strings that include type or enumerator names:
+
+```cpp
+enum struct E { value };
+
+auto s = stdx::ct_format<"Hello {} {}">(CX_VALUE(int), CX_VALUE(E::value));
+// s is stdx::format_result{"Hello int value"_ctst, stdx::tuple{}}
+```
+
+`ct_format` calls `type_as_string` and `enum_as_string` automatically when given compile-time type or enum arguments via `CX_VALUE`.

@@ -1,0 +1,251 @@
+---
+title: 'optional'
+description: 'stdx::optional — a tombstone-based optional that avoids the extra bool overhead of std::optional, with C++23 monadic operations available in C++17.'
+---
+
+`#include <stdx/optional.hpp>`
+
+Provides `stdx::optional<T>`, an implementation that mirrors
+[`std::optional`](https://en.cppreference.com/w/cpp/utility/optional) but uses
+a *tombstone value* in place of a separate `bool` flag. For many small types
+(enums, pointers, small structs) this halves the storage cost.
+
+## The problem with `std::optional`
+
+```cpp
+enum struct S1 : std::uint8_t { /* values */ };
+static_assert(sizeof(S1) == 1);
+static_assert(sizeof(std::optional<S1>) == 2);  // extra bool adds 1 byte + padding
+
+enum struct S2 : std::uint16_t { /* values */ };
+static_assert(sizeof(S2) == 2);
+static_assert(sizeof(std::optional<S2>) == 4);
+
+enum struct S3 : std::uint32_t { /* values */ };
+static_assert(sizeof(S3) == 4);
+static_assert(sizeof(std::optional<S3>) == 8);
+```
+
+`std::optional` stores the value alongside a `bool`. Alignment constraints
+mean the total size is typically double that of the wrapped type.
+
+---
+
+## `tombstone_traits`
+
+The mechanism that enables compact storage. Specialise `stdx::tombstone_traits`
+for a type to designate one of its bit patterns as the "empty" sentinel.
+
+```cpp
+template <typename T, typename = void>
+struct tombstone_traits {
+    // Must provide: constexpr auto operator()() const -> T;
+};
+```
+
+The call operator returns the tombstone value. A call operator (rather than a
+static data member) is required to support move-only and non-movable types.
+
+**Example — enum tombstone**
+
+```cpp
+#include <stdx/optional.hpp>
+#include <cstdint>
+
+enum struct Color : std::uint8_t { Red, Green, Blue };
+
+template <>
+struct stdx::tombstone_traits<Color> {
+    // 0xff is not a valid Color value
+    constexpr auto operator()() const {
+        return static_cast<Color>(std::uint8_t{0xffu});
+    }
+};
+
+static_assert(sizeof(Color) == 1);
+static_assert(sizeof(stdx::optional<Color>) == 1);  // no overhead!
+```
+
+### Built-in tombstone specialisations
+
+| Type | Tombstone value |
+|---|---|
+| Floating-point types | `+infinity` |
+| Pointer types | `nullptr` |
+| Tuple-like types (all components have tombstones) | Synthesised from components |
+
+<Note>
+  NaN is not used as the floating-point tombstone because NaN values never
+  compare equal to anything, including themselves.
+</Note>
+
+---
+
+## `tombstone_value`
+
+An inline alternative to specialising `tombstone_traits`. Pass the desired
+tombstone value as a non-type template parameter.
+
+```cpp
+template <auto V>
+struct tombstone_value {
+    constexpr auto operator()() const;
+};
+```
+
+**Example**
+
+```cpp
+#include <stdx/optional.hpp>
+
+auto o = stdx::optional<int, stdx::tombstone_value<-1>>{};
+```
+
+<Warning>
+  Do not specialise `tombstone_traits` for built-in integral types — this can
+  cause ODR violations if the specialisation is visible in multiple translation
+  units. Use `stdx::tombstone_value` at the call site instead.
+</Warning>
+
+---
+
+## `stdx::optional`
+
+```cpp
+template <typename T, typename TS = tombstone_traits<T>>
+class optional;
+```
+
+The interface mirrors `std::optional`. C++23 monadic operations are available
+from C++17.
+
+### Construction
+
+```cpp
+stdx::optional<T> a{};                          // disengaged (tombstone)
+stdx::optional<T> b{std::nullopt};              // disengaged
+stdx::optional<T> c{value};                     // engaged
+stdx::optional<T> d{std::in_place, args...};    // in-place construction
+```
+
+### Observers
+
+```cpp
+opt.has_value()   // -> bool
+bool(opt)         // same as has_value()
+opt.value()       // -> T& (returns tombstone if disengaged — no exception)
+*opt              // same as value()
+opt->member       // member access
+opt.value_or(x)   // -> T
+```
+
+<Warning>
+  `stdx::optional` does not throw exceptions. Calling `value()` on a
+  disengaged optional returns the tombstone value, not a `bad_optional_access`
+  exception. Guard accesses with `has_value()` or `bool(opt)`.
+</Warning>
+
+### Monadic operations (C++23 interface, available in C++17)
+
+```cpp
+opt.transform(f)    // maps f over the value; returns optional of the result
+opt.and_then(f)     // f must return an optional; chains optional operations
+opt.or_else(f)      // calls f() if disengaged; f must return optional<T>
+opt | f             // shorthand for and_then(f)
+```
+
+### Mutation
+
+```cpp
+opt.reset()             // disengage
+opt.emplace(args...)    // in-place re-construction
+opt = value;            // assign a new value
+opt = std::nullopt;     // disengage
+```
+
+### Comparison
+
+`stdx::optional` supports `==`, `<`, `<=`, `>`, `>=`. A disengaged optional
+compares less than any engaged optional, and two disengaged optionals compare
+equal.
+
+---
+
+## Tuple tombstones
+
+If all components of a tuple-like type provide tombstone values, a tombstone is
+synthesised automatically:
+
+```cpp
+#include <stdx/optional.hpp>
+#include <tuple>
+
+// S has tombstone_traits specialised
+auto o = stdx::optional{std::tuple{S{42}, S{17}}};
+// sizeof(optional<tuple<S,S>>) == sizeof(tuple<S,S>)
+```
+
+---
+
+## Multi-argument `transform`
+
+`stdx::transform` is also available as a free function that operates on
+multiple optionals at once. It returns a result only if **all** arguments are
+engaged.
+
+```cpp
+template <typename F, typename... Ts>
+constexpr auto transform(F&& f, Ts&&... optionals);
+// Returns optional of the result, disengaged if any input is disengaged
+```
+
+**Example**
+
+```cpp
+#include <stdx/optional.hpp>
+
+auto opt1 = stdx::optional<int, stdx::tombstone_value<-1>>{17};
+auto opt2 = stdx::optional<int, stdx::tombstone_value<-1>>{42};
+
+auto opt_sum = stdx::transform(
+    [](int x, int y) { return x + y; },
+    opt1, opt2);
+// opt_sum is engaged with value 59
+
+auto opt_none = stdx::optional<int, stdx::tombstone_value<-1>>{std::nullopt};
+auto opt_empty = stdx::transform(
+    [](int x, int y) { return x + y; },
+    opt1, opt_none);
+// opt_empty is disengaged
+```
+
+---
+
+## Unpacking `transform` and `and_then`
+
+When the contained `value_type` supports the tuple protocol (via `apply`),
+`transform` and `and_then` automatically unpack the value into multiple
+function arguments:
+
+```cpp
+#include <stdx/optional.hpp>
+#include <tuple>
+
+struct S { int value; };
+
+auto opt = stdx::optional{std::tuple{S{42}, S{17}}};
+
+auto result = opt.transform(
+    [](S const& x, S const& y) { return S{x.value + y.value}; });
+// result is stdx::optional{S{59}}
+```
+
+The same applies to `and_then`:
+
+```cpp
+auto result2 = opt.and_then(
+    [](S const& x, S const& y) {
+        return stdx::optional{S{x.value + y.value}};
+    });
+// result2 is stdx::optional{S{59}}
+```

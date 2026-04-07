@@ -1,0 +1,105 @@
+---
+title: 'iterator'
+description: 'Iterator utilities: ct_capacity for compile-time container capacity, and counting_iterator for enumerating sequences.'
+---
+
+`#include <stdx/iterator.hpp>`
+
+Provides `ct_capacity` / `ct_capacity_v` for querying fixed-capacity containers
+at compile time, and `counting_iterator` for enumerating sequences alongside
+other algorithms.
+
+---
+
+## `ct_capacity`
+
+Returns the compile-time capacity of a fixed-size container as
+`std::size_t`. This is distinct from `std::size` (which returns the current
+number of elements) — `ct_capacity` always returns the maximum capacity.
+
+```cpp
+template <typename Container>
+constexpr auto ct_capacity(Container const&) -> std::size_t;
+
+template <typename Container>
+constexpr std::size_t ct_capacity_v = ct_capacity(Container{});
+```
+
+`ct_capacity` works with:
+
+- `std::array`
+- `std::span` (unless it has `std::dynamic_extent`)
+- `stdx::span` (unless it has `stdx::dynamic_extent`)
+- `stdx::cx_map` / `stdx::cx_multimap`
+- `stdx::cx_queue`
+- `stdx::cx_set`
+- `stdx::cx_vector`
+
+**Example**
+
+```cpp
+#include <stdx/iterator.hpp>
+#include <array>
+
+auto const a = std::array{1, 2, 3, 4};
+constexpr auto c = stdx::ct_capacity(a);   // std::size_t{4}
+
+// Variable template form
+constexpr auto cap = stdx::ct_capacity_v<std::array<int, 8>>;
+static_assert(cap == 8);
+```
+
+---
+
+## `counting_iterator`
+
+A random-access iterator that counts up indefinitely from an integral starting
+value. Useful for pairing index information with element-based algorithms.
+
+```cpp
+template <typename T = int>
+struct counting_iterator {
+    explicit counting_iterator(T start = T{});
+
+    // Satisfies std::random_access_iterator
+    auto operator*() const -> T;
+    auto operator++() -> counting_iterator&;
+    // ... full random-access interface
+};
+```
+
+By default, `counting_iterator` produces `int` values starting from `0`.
+You can provide any starting value; the type is deduced from the argument.
+
+**Example — enumerate elements with `stdx::for_each`**
+
+```cpp
+#include <stdx/iterator.hpp>
+#include <stdx/algorithm.hpp>
+#include <array>
+#include <cstdio>
+
+int main() {
+    std::array<char, 4> letters{'a', 'b', 'c', 'd'};
+
+    stdx::for_each(
+        letters.cbegin(), letters.cend(),
+        [](char ch, int idx) {
+            std::printf("[%d] = %c\n", idx, ch);
+        },
+        stdx::counting_iterator{});
+    // [0] = a
+    // [1] = b
+    // [2] = c
+    // [3] = d
+}
+```
+
+**Example — custom start value and type**
+
+```cpp
+#include <stdx/iterator.hpp>
+
+auto i1 = stdx::counting_iterator{17};   // produces 17, 18, 19, ...
+auto i2 = stdx::counting_iterator{'A'};  // produces 'A', 'B', 'C', ...
+```

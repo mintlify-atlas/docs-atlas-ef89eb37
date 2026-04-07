@@ -1,0 +1,123 @@
+---
+title: "panic.hpp"
+description: "A customizable panic handler for unrecoverable errors — like assert but with user-replaceable behaviour."
+---
+
+```cpp
+#include <stdx/panic.hpp>
+```
+
+`stdx::panic` is called when something has gone fundamentally wrong and there
+is no sensible way to recover — for example when a precondition is violated.
+Unlike `assert`, the behaviour on panic is entirely **user-defined**: you
+choose what happens (log and terminate, invoke a debugger, etc.) by
+specializing `stdx::panic_handler`.
+
+---
+
+## Calling `panic`
+
+```cpp
+// Runtime string
+stdx::panic("precondition violated");
+
+// Compile-time string (preferred in C++20; gives zero-overhead string in handler)
+stdx::panic<"buffer overflow detected">();
+
+// With extra runtime arguments (forwarded to the handler)
+stdx::panic<"index out of range">(index, size);
+```
+
+The `STDX_PANIC` convenience macro wraps the C++20 compile-time-string form:
+
+```cpp
+STDX_PANIC("index out of range", index, size);
+// equivalent to:
+// stdx::panic<"index out of range"_cts>(index, size);
+```
+
+---
+
+## The default handler
+
+The built-in `default_panic_handler` does **nothing**. To give panics an
+effect, provide your own handler.
+
+```cpp
+struct stdx::default_panic_handler {
+    template <typename... Args>
+    static auto panic(Args&&...) noexcept -> void {}
+
+    template <stdx::ct_string S, typename... Args>
+    static auto panic(Args&&...) noexcept -> void {}
+};
+```
+
+---
+
+## Registering a custom handler
+
+Define a struct with a `static panic` method (and optionally a compile-time
+string overload), then specialize `stdx::panic_handler<>`:
+
+```cpp
+struct my_panic_handler {
+    // Runtime-only overload — called when no compile-time string is available
+    static auto panic(auto&&... args) noexcept -> void {
+        log_fatal(args...);
+        std::terminate();
+    }
+
+    // Compile-time string overload (C++20) — preferred by stdx internally
+    template <stdx::ct_string S>
+    static auto panic(auto&&... args) noexcept -> void {
+        log_fatal(S.data(), args...);
+        std::terminate();
+    }
+};
+
+// Register the handler (one translation unit, before any panic can fire)
+template <> inline auto stdx::panic_handler<> = my_panic_handler{};
+```
+
+<Warning>
+  Place the specialization in **one** translation unit only. Because
+  `panic_handler` is a variable template, redefinition in multiple TUs is an
+  ODR violation.
+</Warning>
+
+---
+
+## How stdx uses `panic`
+
+Whenever `stdx` itself detects an internal error (e.g. accessing an empty
+`optional` without a value, or violating a container invariant), it calls
+`panic` with a compile-time string on C++20 and with a `char const*` on C++17.
+Any extra runtime context (like an offending index) is forwarded as additional
+arguments.
+
+<Tip>
+  Integrate `panic` with your project's existing fatal-logging or
+  crash-reporting infrastructure. Because arguments are forwarded generically,
+  you can pass any structured data through to your handler.
+</Tip>
+
+---
+
+## Handler interface summary
+
+A valid `panic_handler` struct must expose at least one of:
+
+```cpp
+struct my_handler {
+    // Option 1: accepts any runtime arguments
+    static auto panic(auto&&... args) noexcept -> void;
+
+    // Option 2: compile-time string + runtime arguments (C++20)
+    template <stdx::ct_string S>
+    static auto panic(auto&&... args) noexcept -> void;
+};
+```
+
+Both overloads may be present. `stdx` will prefer the compile-time string
+overload when a `ct_string` is available.

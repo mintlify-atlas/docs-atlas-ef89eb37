@@ -1,0 +1,284 @@
+---
+title: 'cx_map'
+description: 'Unordered key-value maps with compile-time capacity and constexpr support — cx_map for unique keys and cx_multimap for multiple values per key.'
+---
+
+`stdx/cx_map.hpp` provides two related containers:
+
+- **`stdx::cx_map<K, V, N>`** — an unordered map with unique keys and compile-time capacity.
+- **`stdx::cx_multimap<K, V, KeyN, ValueN>`** — an unordered multimap where each key may have multiple associated values.
+
+```cpp
+#include <stdx/cx_map.hpp>   // cx_map, cx_map_value
+```
+
+<Note>
+`cx_multimap` is defined in `<stdx/cx_multimap.hpp>` (a separate header), though
+it builds on the same underlying design.
+</Note>
+
+---
+
+## `cx_map`
+
+### Template signature
+
+```cpp
+template <typename Key, typename Value, std::size_t N>
+class stdx::cx_map;
+```
+
+| Parameter | Description |
+|-----------|-------------|
+| `Key`     | Key type. Must support `operator==`. |
+| `Value`   | Mapped value type. |
+| `N`       | Compile-time capacity (maximum number of key-value pairs). |
+
+### Value type
+
+Each element stored in a `cx_map` is a `cx_map_value<Key, Value>`:
+
+```cpp
+template <typename Key, typename Value>
+struct cx_map_value {
+    Key   key{};
+    Value value{};
+};
+```
+
+Iterating over a `cx_map` yields `cx_map_value` objects.
+
+### Constructors
+
+```cpp
+constexpr cx_map();
+
+// From cx_map_value entries
+template <typename... Vs>
+constexpr explicit cx_map(Vs const&... vs);
+```
+
+### Capacity and size
+
+```cpp
+[[nodiscard]] constexpr auto size()  const -> std::size_t;
+[[nodiscard]] constexpr auto empty() const -> bool;
+[[nodiscard]] constexpr auto full()  const -> bool;
+constexpr static std::integral_constant<std::size_t, N> capacity{};
+```
+
+<Note>
+`capacity` is always `constexpr`, even when the map is a non-constexpr function
+parameter.
+</Note>
+
+### Lookup
+
+```cpp
+[[nodiscard]] constexpr auto contains(Key const& key) const -> bool;
+
+[[nodiscard]] constexpr auto get(Key const& key)       -> Value&;
+[[nodiscard]] constexpr auto get(Key const& key) const -> Value const&;
+```
+
+`get` returns a reference to the mapped value for `key`. If `key` is not present,
+the behaviour is undefined (calling `unreachable()`). Check with `contains` first
+if the key might be absent.
+
+```cpp
+stdx::cx_map<int, std::string, 4> m;
+m.insert_or_assign(1, "one");
+if (m.contains(1)) {
+    auto& s = m.get(1); // "one"
+}
+```
+
+### Modifiers
+
+#### `insert_or_assign` / `put`
+
+```cpp
+constexpr auto insert_or_assign(Key const& key, Value const& value) -> bool;
+constexpr auto put(Key const& key, Value const& value)              -> bool;
+```
+
+`put` is an alias for `insert_or_assign`. Returns `true` if the key was new
+(inserted), `false` if the key already existed (value was updated).
+
+```cpp
+stdx::cx_map<int, int, 4> m;
+bool inserted = m.insert_or_assign(42, 100); // true — new key
+bool updated  = m.insert_or_assign(42, 200); // false — key updated
+```
+
+#### `erase`
+
+```cpp
+constexpr auto erase(Key const& key) -> std::size_t;
+```
+
+Removes the entry with the given key. Returns 1 if removed, 0 if not found.
+
+<Note>
+Erase swaps the removed entry with the last entry to maintain compact storage.
+Iteration order may change after an erase.
+</Note>
+
+#### `pop_back`
+
+```cpp
+[[nodiscard]] constexpr auto pop_back() -> cx_map_value<Key, Value>;
+```
+
+Removes and returns an arbitrary entry (the last in storage order).
+
+```cpp
+auto [k, v] = m.pop_back();
+```
+
+#### `clear`
+
+```cpp
+constexpr auto clear() -> void;
+```
+
+### Iterators
+
+```cpp
+[[nodiscard]] constexpr auto begin()    -> iterator;
+[[nodiscard]] constexpr auto begin()  const -> const_iterator;
+[[nodiscard]] constexpr auto cbegin() const -> const_iterator;
+
+[[nodiscard]] constexpr auto end()    -> iterator;
+[[nodiscard]] constexpr auto end()  const -> const_iterator;
+[[nodiscard]] constexpr auto cend() const -> const_iterator;
+```
+
+Iterating yields `cx_map_value<Key, Value>` objects:
+
+```cpp
+stdx::cx_map<int, int, 4> m;
+m.insert_or_assign(1, 10);
+m.insert_or_assign(2, 20);
+for (auto const& [k, v] : m) { /* ... */ }
+```
+
+### Complete `cx_map` example
+
+```cpp
+#include <stdx/cx_map.hpp>
+
+constexpr auto make_map() {
+    stdx::cx_map<int, int, 4> m;
+    m.insert_or_assign(1, 100);
+    m.insert_or_assign(2, 200);
+    m.insert_or_assign(1, 999); // update key 1
+    return m;
+}
+
+static_assert(make_map().size() == 2);
+static_assert(make_map().get(1) == 999);
+static_assert(make_map().get(2) == 200);
+```
+
+---
+
+## `cx_multimap`
+
+`cx_multimap` is an unordered map where each key can have multiple values. Each
+key has its own bounded set of values.
+
+```cpp
+#include <stdx/cx_multimap.hpp>
+```
+
+### Template signature
+
+```cpp
+template <typename Key,
+          typename Value,
+          std::size_t KeyN,
+          std::size_t ValueN = KeyN>
+class stdx::cx_multimap;
+```
+
+| Parameter | Description |
+|-----------|-------------|
+| `Key`     | Key type. Must support `operator==`. |
+| `Value`   | Value type stored per key. Must support `operator==`. |
+| `KeyN`    | Maximum number of distinct keys. |
+| `ValueN`  | Maximum number of values per key (defaults to `KeyN`). |
+
+### Capacity and size
+
+```cpp
+[[nodiscard]] constexpr auto size()  const -> std::size_t; // number of distinct keys
+[[nodiscard]] constexpr auto empty() const -> bool;
+constexpr static std::integral_constant<std::size_t, KeyN> capacity{};
+```
+
+### Lookup
+
+```cpp
+[[nodiscard]] constexpr auto contains(Key const& key)              const -> bool;
+[[nodiscard]] constexpr auto contains(Key const& key, Value const& val) const -> bool;
+
+// Returns the cx_set<Value, ValueN> associated with key
+[[nodiscard]] constexpr auto get(Key const& key) -> stdx::cx_set<Value, ValueN>&;
+```
+
+### Modifiers
+
+```cpp
+// Ensure a key exists (no associated value)
+constexpr auto insert(Key const& key)                     -> void;
+constexpr auto put   (Key const& key)                     -> void;
+
+// Associate a value with a key
+constexpr auto insert(Key const& key, Value const& value) -> void;
+constexpr auto put   (Key const& key, Value const& value) -> void;
+
+// Remove a key and all its values
+constexpr auto erase(Key const& key)                      -> void;
+// Remove a specific value from a key
+constexpr auto erase(Key const& key, Value const& value)  -> void;
+
+constexpr auto clear() -> void;
+```
+
+### Iterators
+
+Iterating a `cx_multimap` yields entries where each entry has a `.key` and a
+`.value` that is a `cx_set<Value, ValueN>`:
+
+```cpp
+for (auto const& entry : m) {
+    auto const& k  = entry.key;
+    auto const& vs = entry.value; // a cx_set<Value, ValueN>
+    for (auto const& v : vs) { /* ... */ }
+}
+```
+
+### `cx_multimap` example
+
+```cpp
+#include <stdx/cx_multimap.hpp>
+
+constexpr auto make_multimap() {
+    stdx::cx_multimap<int, int, 4> m;
+    m.insert(1, 10);
+    m.insert(1, 20);
+    m.insert(2, 30);
+    return m;
+}
+
+static_assert(make_multimap().contains(1, 10));
+static_assert(make_multimap().contains(1, 20));
+static_assert(make_multimap().get(1).size() == 2);
+```
+
+## Related
+
+- [cx_set](/api/cx-set) — Used internally as the value container in `cx_multimap`
+- [cx_vector](/api/cx-vector)
+- [Containers guide](/guides/containers)

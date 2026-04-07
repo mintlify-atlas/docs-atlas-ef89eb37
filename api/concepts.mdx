@@ -1,0 +1,161 @@
+---
+title: "concepts.hpp"
+description: "Standard and non-standard C++ concepts with C++17 compatibility"
+---
+
+## Overview
+
+`concepts.hpp` implements standard C++ concepts. In C++17, where the language-level `concept` keyword is unavailable, these are surfaced as compile-time boolean values. In C++20 and later, the standard library concepts are re-exported from `stdx`.
+
+```cpp
+#include <stdx/concepts.hpp>
+```
+
+## Standard Concepts
+
+The following standard concepts are provided. Follow the links for full semantics on cppreference:
+
+| Concept | Description |
+|---|---|
+| `stdx::same_as<T, U>` | `T` and `U` are the same type |
+| `stdx::derived_from<T, U>` | `T` is derived from `U` (or is the same type) |
+| `stdx::convertible_to<From, To>` | `From` is implicitly and explicitly convertible to `To` |
+| `stdx::integral<T>` | `T` is an integral type |
+| `stdx::signed_integral<T>` | `T` is a signed integral type |
+| `stdx::unsigned_integral<T>` | `T` is an unsigned integral type |
+| `stdx::floating_point<T>` | `T` is a floating-point type |
+| `stdx::equality_comparable<T>` | `T` supports `==` and `!=` returning `bool` |
+| `stdx::totally_ordered<T>` | `T` is equality comparable and supports `<`, `<=`, `>`, `>=` |
+| `stdx::invocable<F, Args...>` | `F` is callable with `Args...` |
+| `stdx::predicate<F, Args...>` | `F` is an `invocable` whose return type is boolean-testable |
+| `stdx::range<T>` | `T` is a range (has `std::begin` and `std::end`) |
+
+<Note>
+For compatibility with the standard and with `std::is_base_of`, a class is considered to be `derived_from` itself.
+</Note>
+
+<Note>
+`range` lives in the `stdx` namespace and is defined in terms of `std::begin` and `std::end`, unlike `std::ranges::range` which uses `std::ranges::begin` and `std::ranges::end`.
+</Note>
+
+### Helper variables
+
+Two `constexpr` boolean helpers are also provided for checking type membership:
+
+```cpp
+// true if T is the same as any of Us...
+template <typename T, typename... Us>
+constexpr auto same_any = (... or stdx::same_as<T, Us>);
+
+// true if T is the same as none of Us...
+template <typename T, typename... Us>
+constexpr auto same_none = not same_any<T, Us...>;
+```
+
+---
+
+## Non-Standard Concepts
+
+### `callable`
+
+`callable` is modelled by functions and objects with `operator()`. Crucially, it is also satisfied by generic lambda expressions, where `operator()` is a function template.
+
+```cpp
+template <typename T>
+concept callable = /* ... */;
+```
+
+```cpp
+auto f() -> void {}
+static_assert(stdx::callable<decltype(f)>);
+
+auto lambda = [] (int i) { return i + 1; };
+static_assert(stdx::callable<decltype(lambda)>);
+
+auto generic_lambda = [] (auto i) { return i + 1; };
+static_assert(stdx::callable<decltype(generic_lambda)>);
+```
+
+---
+
+### `complete`
+
+`complete` is modelled by complete types (i.e. fully defined types, not forward declarations).
+
+```cpp
+template <typename T>
+concept complete = /* ... */;
+```
+
+```cpp
+struct incomplete; // forward declaration only — not complete
+
+static_assert(not stdx::complete<incomplete>);
+static_assert(stdx::complete<int>);
+```
+
+---
+
+### `has_trait`
+
+`has_trait` turns any type trait into a concept. There are far more type traits than standard concepts; this bridges the gap without writing boilerplate concept wrappers.
+
+```cpp
+template <typename T, template <typename> typename TypeTrait>
+concept has_trait = TypeTrait<T>::value;
+```
+
+A type trait is expected to be a class template with one type parameter and a `constexpr static bool value` member.
+
+```cpp
+template <stdx::has_trait<std::is_class> T>
+auto f(T) -> void {
+  // can only be called with class types
+}
+```
+
+---
+
+### `same_as_unqualified`
+
+`same_as_unqualified` is true when two types are the same after stripping top-level cv-qualifiers and references. It is particularly useful for constraining hidden friends to avoid replicating member functions with different ref-qualifiers.
+
+```cpp
+template <typename T, typename U>
+concept same_as_unqualified = /* ... */;
+```
+
+```cpp
+struct S {
+  // before C++20: four (or eight with volatile) overloads needed
+  auto f() & { /* ... */ }
+  auto f() const & { /* ... */ }
+  auto f() && { /* ... */ }
+  auto f() const && { /* ... */ }
+
+  // with C++23's explicit object parameter ("deducing this")
+  template <typename Self>
+  auto f(this Self&& s) { /* Self is perfectly-forwarded */ }
+
+private:
+  // hidden friend alternative
+  template <stdx::same_as_unqualified<S> Self>
+  friend auto f(Self&& s) { /* Self is perfectly-forwarded */ }
+};
+```
+
+---
+
+### `same_template_as`
+
+`same_template_as` is true when two types are specializations of the same primary template.
+
+```cpp
+template <typename T, typename U>
+concept same_template_as = /* ... */;
+```
+
+```cpp
+stdx::same_template_as<std::vector<int>, std::vector<float>>; // true
+stdx::same_template_as<std::vector<int>, std::list<int>>;     // false
+```

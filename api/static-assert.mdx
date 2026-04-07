@@ -1,0 +1,100 @@
+---
+title: "static_assert.hpp"
+description: "Enhanced static assertions with formatted, human-readable compile-time error messages"
+---
+
+## Overview
+
+`static_assert.hpp` provides `STATIC_ASSERT`, a drop-in enhancement for the built-in `static_assert` that produces formatted, human-readable error messages using [`ct_format`](/api/ct-format).
+
+```cpp
+#include <stdx/static_assert.hpp>
+```
+
+<Warning>
+`STATIC_ASSERT` is limited on freestanding implementations in the same way as [`ct_format`](/api/ct-format): format specifiers are limited to `{}` and `{:x}`.
+</Warning>
+
+---
+
+## `STATIC_ASSERT`
+
+```cpp
+STATIC_ASSERT(condition, format_string, args...)
+```
+
+| Parameter | Description |
+|---|---|
+| `condition` | A compile-time boolean expression (e.g. a type trait) |
+| `format_string` | A string literal using `{}` placeholders, as in `ct_format` |
+| `args...` | Compile-time arguments to be formatted into the message |
+
+When `condition` is false, compilation fails with an error message containing the formatted string.
+
+<Note>
+All arguments to be formatted must be compile-time constants, since the error message must be produced at compile time.
+</Note>
+
+### Example
+
+```cpp
+template <typename T>
+constexpr auto f() {
+  STATIC_ASSERT(std::is_integral<T>,
+                "f() must take an integral type, received {}", T);
+}
+
+f<float>(); // triggers a compile-time error
+```
+
+The compiler output (which varies by compiler and version) will include the formatted string in the error. For example, on supported Clang/GCC versions:
+
+```
+main.cpp:14:27: error: no matching member function for call to 'emit'
+...
+include/stdx/static_assert.hpp:16:18: note: because
+'static_assert<ct_string<47>{{"f() must take an integral type, received float"}}>' evaluated to false
+   16 |         requires static_assert<S>
+      |                  ^
+```
+
+---
+
+## Compiler support
+
+<Note>
+Clang produces string-formatted errors from **version 15** onwards. GCC produces them from **version 13.2** onwards.
+</Note>
+
+### C++26 improvement
+
+After C++26, the built-in `static_assert` gains support for a message expression. `STATIC_ASSERT` uses this when available to produce a cleaner error:
+
+```
+main.cpp:14:27: error: static assertion failed: f() must take an integral type, received float
+   16 |         STATIC_ASSERT(std::is_integral<T>,
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+```
+
+---
+
+## Format string rules
+
+The format string follows the same rules as [`STDX_CT_FORMAT`](/api/ct-format#stdx_ct_format-macro). Arguments that are compile-time-friendly (literals, types, `constexpr static` variables, template arguments, `const` integral variables) are formatted directly into the error string.
+
+```cpp
+template <int N, typename T>
+constexpr auto check() {
+  STATIC_ASSERT(std::is_integral<T>,
+                "Expected integral type at index {}, got {}", N, T);
+}
+
+check<2, double>(); // error: Expected integral type at index 2, got double
+```
+
+---
+
+## Related
+
+- [`ct_format`](/api/ct-format) — the underlying formatting facility used by `STATIC_ASSERT`
+- [`ct_string`](/api/ct-string) — the compile-time string type that holds the formatted message

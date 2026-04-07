@@ -1,0 +1,382 @@
+---
+title: 'Containers'
+description: 'Fixed-capacity containers in stdx: vectors, sets, maps, queues, bitsets, and intrusive lists with no heap allocations.'
+---
+
+stdx provides a family of containers designed for environments where heap allocation is unavailable, undesirable, or where deterministic memory usage is required — embedded systems, real-time code, and compile-time computation alike.
+
+Every container in this family has:
+
+- **Compile-time capacity** — the maximum number of elements is a template parameter `N`
+- **Variable runtime size** — the actual number of elements varies between 0 and N
+- **No heap allocations** — all storage is inline
+
+## `cx_vector<T, N>`
+
+`cx_vector` is a contiguous container with a `std::vector`-like interface backed by a `std::array`:
+
+```cpp
+#include <stdx/cx_vector.hpp>
+
+template <typename T, std::size_t N>
+class cx_vector;
+```
+
+### Construction
+
+```cpp
+// CTAD deduces cx_vector<int, 3>
+auto v = stdx::cx_vector{1, 2, 3};
+```
+
+### Interface
+
+```cpp
+stdx::cx_vector<int, 8> v;
+
+v.push_back(42);
+
+std::size_t       sz  = v.size();
+constexpr std::size_t cap = v.capacity(); // always constexpr, even for non-constexpr v
+bool              emp = v.empty();
+bool              ful = v.full();
+
+int& front = v[0];
+int& back  = v.back();
+int  popped = v.pop_back();
+
+v.clear();
+
+// iterators: begin/end, cbegin/cend, rbegin/rend, crbegin/crend
+for (auto& x : v) { /* ... */ }
+
+// compile-time indexed access
+int& t = get<0>(v);
+```
+
+### Efficient bulk initialization
+
+```cpp
+stdx::cx_vector<int, 16> v;
+resize_and_overwrite(v, [](int* data, std::size_t sz) -> std::size_t {
+    // write up to sz elements into data
+    // return the actual number written
+    for (std::size_t i = 0; i < sz; ++i) data[i] = static_cast<int>(i);
+    return sz;
+});
+```
+
+<Note>
+`capacity()` is always `constexpr`, even when `v` is a function parameter and therefore not `constexpr` itself.
+</Note>
+
+See the [cx-vector API reference](/api/cx-vector) for the full interface.
+
+## `cx_set<T, N>`
+
+`cx_set` is an unordered set with a compile-time capacity:
+
+```cpp
+#include <stdx/cx_set.hpp>
+
+template <typename Key, std::size_t N>
+class cx_set;
+```
+
+### Construction
+
+```cpp
+// CTAD deduces cx_set<int, 3>
+auto s = stdx::cx_set{1, 2, 3};
+```
+
+### Interface
+
+```cpp
+stdx::cx_set<int, 8> s;
+
+s.insert(42);               // returns true if inserted, false if already present
+bool found = s.contains(42);
+s.erase(42);
+
+int  popped = s.pop_back(); // removes and returns an arbitrary element
+s.merge(stdx::cx_set{4, 5, 6}); // merges another set in (destination must have capacity)
+
+std::size_t       sz  = s.size();
+constexpr std::size_t cap = s.capacity();
+bool              emp = s.empty();
+s.clear();
+
+for (auto& x : s) { /* ... */ }
+```
+
+<Warning>
+When merging one set into another, the destination must have enough remaining capacity to hold all incoming elements.
+</Warning>
+
+See the [cx-set API reference](/api/cx-set) for the full interface.
+
+## `cx_map<K, V, N>`
+
+`cx_map` is an unordered map with a compile-time capacity:
+
+```cpp
+#include <stdx/cx_map.hpp>
+
+template <typename Key, typename Value, std::size_t N>
+class cx_map;
+```
+
+### Interface
+
+```cpp
+stdx::cx_map<std::string_view, int, 8> m;
+
+m.insert_or_assign("answer", 42); // returns true if inserted, false if assigned
+m.put("answer", 42);              // same as insert_or_assign
+
+int&  v     = m.get("answer");
+bool  found = m.contains("answer");
+m.erase("answer");
+
+auto [key, val] = m.pop_back(); // removes and returns an arbitrary entry
+
+std::size_t       sz  = m.size();
+constexpr std::size_t cap = m.capacity();
+bool              emp = m.empty();
+bool              ful = m.full();
+m.clear();
+
+for (auto& [k, v] : m) { /* ... */ }
+```
+
+See the [cx-map API reference](/api/cx-map) for the full interface.
+
+## `cx_queue<T, N>`
+
+`cx_queue` is a circular FIFO queue with a compile-time capacity and a configurable overflow policy:
+
+```cpp
+#include <stdx/cx_queue.hpp>
+
+template <typename T, std::size_t N,
+          typename OverflowPolicy = stdx::safe_overflow_policy>
+class cx_queue;
+```
+
+By default, `safe_overflow_policy` calls [panic](/api/panic) on over- or underflow. For performance-critical code where you can guarantee correctness, `unsafe_overflow_policy` skips the checks.
+
+### Interface
+
+```cpp
+stdx::cx_queue<int, 8> q;
+
+q.push(42);
+
+int& front = q.front();
+int& back  = q.back();
+int  popped = q.pop();
+
+std::size_t       sz  = q.size();
+constexpr std::size_t cap = q.capacity();
+bool              emp = q.empty();
+bool              ful = q.full();
+q.clear();
+```
+
+### Custom overflow policies
+
+```cpp
+struct my_policy {
+    constexpr static auto check_push(std::size_t size, std::size_t capacity) -> void {
+        if (size >= capacity) { /* handle overflow your way */ }
+    }
+    constexpr static auto check_pop(std::size_t size) -> void {
+        if (size == 0) { /* handle underflow your way */ }
+    }
+};
+
+stdx::cx_queue<int, 8, my_policy> q;
+```
+
+See the [cx-queue API reference](/api/cx-queue) for the full interface.
+
+## `bitset<N>`
+
+`stdx::bitset` mirrors `std::bitset` but is `constexpr` in C++17 and adds several improvements. The underlying storage type is selectable as a second template parameter:
+
+```cpp
+#include <stdx/bitset.hpp>
+
+template <std::size_t N, typename Element = void>
+struct bitset;
+```
+
+When `Element` is omitted, the smallest unsigned type that fits is chosen automatically:
+
+```cpp
+using A = stdx::bitset<8>;    // uses uint8_t
+using B = stdx::bitset<16>;   // uses uint16_t
+using C = stdx::bitset<32>;   // uses uint32_t
+using D = stdx::bitset<64>;   // uses uint64_t
+using E = stdx::bitset<128>;  // uses array of uint64_t
+using F = stdx::bitset<128, std::uint8_t>; // uses array of uint8_t
+```
+
+### Construction
+
+```cpp
+auto bs1 = stdx::bitset<8>{0b1100};                   // bits 2 and 3 set
+auto bs2 = stdx::bitset<8>{stdx::place_bits, 2, 3};   // same
+auto bs3 = stdx::bitset<8>{"1100"sv};                  // from string_view
+auto bs4 = stdx::bitset<8>{stdx::all_bits};            // all bits set
+```
+
+### Enumeration-indexed bits
+
+Enumerations can be used as bit positions, making code more expressive than raw integers:
+
+```cpp
+enum struct Channel { RED, GREEN, BLUE, MAX };
+auto bs = stdx::bitset<Channel::MAX>{stdx::all_bits}; // 3 bits
+bs.set(Channel::RED);
+bs.reset(Channel::GREEN);
+bool is_blue = bs[Channel::BLUE];
+```
+
+### Efficient iteration
+
+```cpp
+auto bs = stdx::bitset<8>{0b1010'1010ul};
+
+// iterate over set bit positions, LSB to MSB
+for_each([](auto i) { /* i == 1, 3, 5, 7 */ }, bs);
+
+// find the lowest unset bit (useful for free-slot tracking)
+auto free_slot = bs.lowest_unset(); // returns the bit index
+
+// transform_reduce over set bits
+auto sum = transform_reduce(
+    [](auto i) { return i * 2; },
+    std::plus{}, std::size_t{}, bs);
+```
+
+### Conversion
+
+```cpp
+auto bs = stdx::bitset<11>{0b101};
+auto u64 = bs.to<std::uint64_t>(); // 5
+auto nat = bs.to_natural();        // 5 as uint16_t (smallest that fits)
+```
+
+See the [bitset API reference](/api/bitset) for the full interface.
+
+## `atomic_bitset<N>`
+
+`atomic_bitset` provides the same construction interface as `bitset` but with atomic semantics for all operations, suitable for lock-free concurrent use:
+
+```cpp
+#include <stdx/atomic_bitset.hpp>
+
+auto bs = stdx::atomic_bitset<8>{0b1010ul};
+
+// atomic load and store
+auto snapshot = bs.load();           // returns stdx::bitset<8>
+bs.store(snapshot);
+
+// atomic set/reset/flip — return the previous bitset value
+auto prev = bs.set(0);               // sets bit 0, returns old value
+
+// memory_order can be specified
+auto v = bs.load(std::memory_order_acquire);
+bs.store(v, std::memory_order_release);
+
+// implicit conversion to bitset is equivalent to load()
+stdx::bitset<8> copy = bs;
+```
+
+<Note>
+`atomic_bitset` is limited to sizes that fit in a single lock-free atomic word on the target platform. Constructors are `constexpr`, but all other operations are not.
+</Note>
+
+Operations **not** available on `atomic_bitset` (use `bitset` after an explicit `load()` instead): binary operations (equality, `and`, `or`, `xor`), bit shifts, `for_each`, `lowest_unset`, and unary `not`.
+
+See the [atomic-bitset API reference](/api/atomic-bitset) for the full interface.
+
+## `intrusive_list` and `intrusive_forward_list`
+
+Intrusive lists embed link pointers directly in the node type, giving zero overhead and no heap allocations. They are ideal for managing static objects.
+
+### `intrusive_list` (doubly-linked)
+
+```cpp
+#include <stdx/intrusive_list.hpp>
+
+// Node type must have prev and next pointers
+struct task {
+    task* prev{};
+    task* next{};
+    // ... your data ...
+};
+
+stdx::intrusive_list<task> ready_queue;
+
+task t1{}, t2{}, t3{};
+ready_queue.push_back(&t1);
+ready_queue.push_back(&t2);
+
+// insertion at an arbitrary position is O(1)
+auto it = std::find_if(ready_queue.begin(), ready_queue.end(), predicate);
+ready_queue.insert(it, &t3);
+
+// removal by pointer is O(1)
+ready_queue.remove(&t2);
+
+task* front = ready_queue.pop_front();
+task* back  = ready_queue.pop_back();
+
+ready_queue.clear();
+bool empty = ready_queue.empty();
+```
+
+### `intrusive_forward_list` (singly-linked)
+
+```cpp
+#include <stdx/intrusive_forward_list.hpp>
+
+struct node {
+    node* next{};
+};
+
+stdx::intrusive_forward_list<node> list;
+node n1{}, n2{};
+list.push_front(&n1);
+list.push_back(&n2);
+
+node* front = list.pop_front();
+list.clear();
+```
+
+### Node validity checking
+
+Both list types default to `stdx::node_policy::checked`, which enforces:
+- Nodes being inserted must have null `prev`/`next` pointers
+- `prev`/`next` are cleared on removal
+
+This helps catch use-after-remove bugs. For performance-critical code, `stdx::node_policy::unchecked` skips these checks:
+
+```cpp
+stdx::intrusive_list<task, stdx::node_policy::unchecked> fast_list;
+```
+
+<Warning>
+With `node_policy::checked`, `clear()` is O(n) because it must null out each node's pointers. With `unchecked`, `clear()` is O(1).
+</Warning>
+
+If a validity policy is violated (e.g. pushing a node whose pointers are already populated), the result is a [panic](/api/panic).
+
+<Note>
+Both list types can be instantiated with an incomplete node type — the type only needs to be complete at the point of use, not at instantiation.
+</Note>
+
+See the [intrusive-list API reference](/api/intrusive-list) for the full interface.

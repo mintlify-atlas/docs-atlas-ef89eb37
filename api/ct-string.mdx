@@ -1,0 +1,240 @@
+---
+title: "ct_string.hpp"
+description: "Compile-time string type usable as a non-type template parameter"
+---
+
+## Overview
+
+`ct_string` is a compile-time string that can be used as a non-type template parameter (NTTP). It enables string-keyed template instantiations and compile-time string manipulation.
+
+```cpp
+#include <stdx/ct_string.hpp>
+```
+
+<Note>
+`ct_string` is available only in C++20 and later. It requires compiler support for [using structural types as NTTPs (P0732)](https://wg21.link/p0732).
+</Note>
+
+---
+
+## `ct_string`
+
+```cpp
+template <std::size_t N>
+struct ct_string;
+```
+
+`ct_string<N>` holds a string of `N-1` characters plus a null terminator. The template argument `N` is deduced automatically from string literals.
+
+### Basic usage as an NTTP
+
+```cpp
+template <stdx::ct_string S>
+struct named_thing { /* ... */ };
+
+auto my_thing = named_thing<"mine">{};
+```
+
+<Note>
+`ct_string` is used here as a _placeholder type_ for an NTTP — the concrete `ct_string<N>` type is deduced from the string literal. This deduction behavior is new in C++20; see [template parameters](https://en.cppreference.com/w/cpp/language/template_parameters) for details.
+</Note>
+
+---
+
+### Members
+
+#### `size`
+
+```cpp
+constexpr static std::integral_constant<std::size_t, N - 1> size{};
+```
+
+Returns the number of characters in the string, excluding the null terminator.
+
+```cpp
+constexpr std::size_t sz = S.size(); // e.g. 4 for "mine"
+```
+
+<Note>
+`size` (and `empty`) are always available as `constexpr`.
+</Note>
+
+#### `empty`
+
+```cpp
+constexpr static std::integral_constant<bool, N == 1U> empty{};
+```
+
+True when the string contains no characters.
+
+```cpp
+constexpr bool is_empty = S.empty();
+```
+
+#### `value`
+
+```cpp
+std::array<char, N> value{};
+```
+
+The underlying character array, including the null terminator.
+
+```cpp
+const auto& char_array = S.value;
+```
+
+<Warning>
+`value` has size `N`, which is one more than `size()`. The null terminator is stored at `value[size()]`. The iterators `begin()` and `end()` exclude the null terminator, as does `size()`. Use `value` only when a null-terminated pointer is required for legacy APIs.
+</Warning>
+
+---
+
+### Operators
+
+#### Equality `==`
+
+Two `ct_string` values of potentially different sizes compare equal when their string contents are the same.
+
+```cpp
+constexpr bool equal = S == Other;
+```
+
+#### Concatenation `+`
+
+```cpp
+template <std::size_t N, std::size_t M>
+constexpr auto operator+(ct_string<N> const& lhs, ct_string<M> const& rhs)
+    -> ct_string<N + M - 1>;
+```
+
+```cpp
+using namespace stdx::ct_string_literals;
+constexpr auto s1 = "abc"_cts;
+constexpr auto s2 = "def"_cts;
+constexpr auto s3 = s1 + s2; // "abcdef"
+```
+
+#### Iteration
+
+`ct_string` satisfies the range concept; you can iterate over its characters (null terminator excluded).
+
+```cpp
+for (auto c : S) { /* ... */ }
+```
+
+#### Conversion to `std::string_view`
+
+```cpp
+constexpr explicit operator std::string_view() const;
+```
+
+```cpp
+constexpr auto sv = static_cast<std::string_view>(S);
+```
+
+---
+
+### `split`
+
+```cpp
+template <ct_string S, char C>
+consteval auto split() -> std::pair<ct_string<...>, ct_string<...>>;
+```
+
+Splits `S` at the first occurrence of character `C`, returning a `std::pair` of `ct_string` values.
+
+- If `C` is not found: `first` equals `S`, `second` is empty.
+- If `C` is found at position `i`: `first` is `S[0..i)`, `second` is `S[i+1..)` (the delimiter itself is not included in either part).
+
+```cpp
+constexpr auto p = stdx::split<S, '/'>();
+// p.first  = everything before the first '/'
+// p.second = everything after the first '/'
+```
+
+---
+
+### `ct_string_to_type` / `ct_string_from_type`
+
+These functions convert between `ct_string` and character-pack-based type templates (such as the `sc::string_constant` from the [cib](https://github.com/intel/compile-time-init-build) library).
+
+```cpp
+template <ct_string S, template <typename C, C...> typename T>
+consteval auto ct_string_to_type() -> T<char, ...>;
+
+template <template <typename C, C...> typename T, char... Cs>
+consteval auto ct_string_from_type(T<char, Cs...>) -> ct_string<sizeof...(Cs) + 1>;
+```
+
+```cpp
+constexpr auto cib_sc = stdx::ct_string_to_type<S, sc::string_constant>();
+constexpr auto back   = stdx::ct_string_from_type(cib_sc);
+static_assert(S == back);
+```
+
+A type alias is also provided:
+
+```cpp
+template <ct_string S, template <typename C, C...> typename T>
+using ct_string_to_type_t = decltype(ct_string_to_type<S, T>());
+```
+
+---
+
+## User-Defined Literals
+
+Both literals are declared in `stdx::literals::ct_string_literals`. Both `literals` and `ct_string_literals` are inline namespaces, so the `using` declaration works at any of these levels.
+
+### `_cts`
+
+Produces a `ct_string` value directly.
+
+```cpp
+using namespace stdx::ct_string_literals;
+constexpr auto s = "Hello"_cts; // stdx::ct_string<6>
+```
+
+<Note>
+`_cts` is declared in `stdx::literals::ct_string_literals`.
+</Note>
+
+### `_ctst`
+
+Produces a `cts_t` wrapper (see below).
+
+```cpp
+using namespace stdx::literals;
+constexpr auto s = "hello"_ctst; // stdx::cts_t<"hello">
+```
+
+---
+
+## `cts_t`
+
+```cpp
+template <ct_string S>
+struct cts_t;
+```
+
+`cts_t<S>` wraps a `ct_string` in a type, preserving it as a compile-time value. Think of `cts_t` relating to `ct_string` as `std::integral_constant` relates to `int`.
+
+`cts_t` is implicitly convertible to `ct_string`, and can be explicitly converted with unary `operator+`:
+
+```cpp
+using namespace stdx::literals;
+
+template <stdx::ct_string S>
+constexpr bool always_true = true;
+
+constexpr auto s = "hello"_ctst;
+static_assert(always_true<s>);   // implicit conversion
+static_assert(always_true<+s>);  // explicit conversion with unary +
+```
+
+`cts_t` values also support concatenation with `+`:
+
+```cpp
+constexpr auto a = "foo"_ctst;
+constexpr auto b = "bar"_ctst;
+constexpr auto ab = a + b; // cts_t<"foobar">
+```

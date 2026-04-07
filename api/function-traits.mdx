@@ -1,0 +1,189 @@
+---
+title: "function_traits.hpp"
+description: "Type traits for introspecting function signatures: arity, argument types, return type, and more."
+---
+
+`function_traits.hpp` provides compile-time introspection of callable signatures. It works with free functions, function pointers, lambda expressions, and classes with `operator()`.
+
+```cpp
+#include <stdx/function_traits.hpp>
+```
+
+## Overview
+
+All traits are accessed through type aliases and variable templates in the `stdx` namespace. No runtime overhead is incurred.
+
+```cpp
+auto f1() -> void {}
+using f1_return = stdx::return_t<decltype(f1)>;         // void
+using f1_args   = stdx::args_t<decltype(f1), std::tuple>; // std::tuple<>
+
+auto f2(int) -> int { return 0; }
+using f2_return = stdx::return_t<decltype(f2)>;         // int
+using f2_args   = stdx::args_t<decltype(f2), std::tuple>; // std::tuple<int>
+
+auto l = [] (int) -> int { return 0; };
+using l_return = stdx::return_t<decltype(l)>;           // int
+using l_args   = stdx::args_t<decltype(l), std::tuple>; // std::tuple<int>
+```
+
+## Trait reference
+
+### `return_t<F>`
+
+The return type of callable `F`.
+
+```cpp
+auto f(int) -> double { return 0.0; }
+using R = stdx::return_t<decltype(f)>; // double
+```
+
+---
+
+### `args_t<F, List>`
+
+A type list of the function's parameter types, instantiated with the provided template `List`.
+
+```cpp
+auto f(int, bool) -> void {}
+using A = stdx::args_t<decltype(f), std::tuple>; // std::tuple<int, bool>
+```
+
+---
+
+### `decayed_args_t<F, List>`
+
+Same as `args_t`, but with `std::decay_t` applied to each parameter type. Useful when you need to copy and store the arguments.
+
+```cpp
+auto f(int&, std::string&) -> void {}
+using A = stdx::decayed_args_t<decltype(f), std::tuple>;
+// std::tuple<int, std::string>
+```
+
+---
+
+### `arity_t<F>` and `arity_v<F>`
+
+The arity of `F` as a `std::integral_constant<std::size_t, N>`. `arity_v<F>` is the corresponding `constexpr` value.
+
+```cpp
+auto f(int&, std::string&) -> void {}
+using A = stdx::arity_t<decltype(f)>;      // std::integral_constant<std::size_t, 2>
+constexpr auto n = stdx::arity_v<decltype(f)>; // 2
+```
+
+`arity_t` is the one trait that also works on **generic lambdas**:
+
+```cpp
+auto l = [](auto, auto) -> void {};
+using A = stdx::arity_t<decltype(l)>;      // std::integral_constant<std::size_t, 2>
+constexpr auto n = stdx::arity_v<decltype(l)>; // 2
+```
+
+---
+
+### `nth_arg_t<F, N>` and `decayed_nth_arg_t<F, N>`
+
+The type of the `N`-th parameter (zero-indexed). `decayed_nth_arg_t` additionally applies `std::decay_t`.
+
+```cpp
+auto f(int&, double) -> void {}
+using First        = stdx::nth_arg_t<decltype(f), 0>;         // int&
+using FirstDecayed = stdx::decayed_nth_arg_t<decltype(f), 0>; // int
+using Second       = stdx::nth_arg_t<decltype(f), 1>;         // double
+```
+
+---
+
+### `nongeneric_arity_t<F>`
+
+Like `arity_t` but works only for non-generic callables. Use `arity_t` in most cases since it handles generic lambdas as well.
+
+---
+
+### `obj_arg_t<F>`
+
+For member-function pointers, the class type (with qualifiers matching the member function). `void` for free functions and non-member callables.
+
+```cpp
+struct S {
+    auto method() const -> void {}
+};
+using O = stdx::obj_arg_t<decltype(&S::method)>; // S const
+```
+
+---
+
+## Working with `function_traits<F>` directly
+
+The underlying `function_traits<F>` struct exposes the same information as its nested members:
+
+| Member | Description |
+|---|---|
+| `::return_type` | Return type |
+| `::template args<List>` | Parameter types as `List<Args...>` |
+| `::template decayed_args<List>` | Decayed parameter types |
+| `::arity` | `std::integral_constant<std::size_t, N>` |
+| `::template nth_arg<N>` | Type of the N-th parameter |
+| `::template decayed_nth_arg<N>` | Decayed type of the N-th parameter |
+| `::obj_t` | Class type for member-function pointers; `void` otherwise |
+
+---
+
+## Limitations
+
+<Note>
+Function traits work on callable **objects and non-overloaded functions** — not on function templates or overload sets. Generic lambda expressions are unsupported for most traits (only `arity_t` handles them).
+</Note>
+
+<Tabs>
+  <Tab title="Supported">
+```cpp
+// Free function
+auto f(int) -> double { return 0; }
+using R = stdx::return_t<decltype(f)>; // OK: double
+
+// Non-generic lambda
+auto l = [](int x) -> int { return x; };
+using A = stdx::arity_t<decltype(l)>; // OK: integral_constant<size_t, 1>
+
+// Generic lambda — arity_t only
+auto g = [](auto, auto) {};
+constexpr auto n = stdx::arity_v<decltype(g)>; // OK: 2
+```
+  </Tab>
+  <Tab title="Not supported">
+```cpp
+// Function template — no single signature to introspect
+template <typename T> auto tmpl(T) -> T { return {}; }
+// stdx::return_t<decltype(tmpl)> — ERROR
+
+// Overload set — ambiguous
+auto over(int) -> int { return 0; }
+auto over(double) -> double { return 0; }
+// stdx::return_t<decltype(over)> — ERROR
+
+// Generic lambda — args_t not supported
+auto g = [](auto x) { return x; };
+// stdx::args_t<decltype(g), std::tuple> — ERROR
+```
+  </Tab>
+</Tabs>
+
+---
+
+## API summary
+
+| Name | Kind | Description |
+|---|---|---|
+| `stdx::return_t<F>` | type alias | Return type of `F` |
+| `stdx::args_t<F, List>` | type alias | Parameter types as `List<...>` |
+| `stdx::decayed_args_t<F, List>` | type alias | Decayed parameter types as `List<...>` |
+| `stdx::arity_t<F>` | type alias | Arity as `integral_constant`; supports generic lambdas |
+| `stdx::arity_v<F>` | variable template | Arity value; supports generic lambdas |
+| `stdx::nongeneric_arity_t<F>` | type alias | Arity for non-generic callables only |
+| `stdx::nth_arg_t<F, N>` | type alias | Type of the N-th parameter |
+| `stdx::decayed_nth_arg_t<F, N>` | type alias | Decayed type of the N-th parameter |
+| `stdx::obj_arg_t<F>` | type alias | Object type for member-function pointers |
+| `stdx::function_traits<F>` | struct template | Underlying traits struct |

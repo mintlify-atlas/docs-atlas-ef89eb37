@@ -1,0 +1,507 @@
+---
+title: 'type_traits'
+description: 'Type trait utilities: always_false_v, apply_sequence, is_complete_v, is_function_object_v, is_same_template_v, nth_t/nth_v, template_for_each, type_list/value_list, conditional_t, remove_cvref_t, to_underlying, and more.'
+---
+
+`#include <stdx/type_traits.hpp>`
+
+Provides type traits and meta-programming utilities. Several items are
+polyfills from C++20/23 available in C++17; others are novel additions.
+
+## Standard polyfills
+
+| Name | Standard origin |
+|---|---|
+| [`conditional_t`](#conditional_t) | C++11 (reimplemented with fewer instantiations) |
+| `is_constant_evaluated` | C++20 |
+| `is_function_v` | C++11 (Walter Brown's method) |
+| [`is_scoped_enum_v`](#is_scoped_enum_v) | C++23 |
+| [`remove_cvref_t`](#remove_cvref_t) | C++20 |
+| [`to_underlying`](#to_underlying) | C++23 |
+| `type_identity` / `type_identity_t` | C++20 |
+
+---
+
+## `always_false_v`
+
+A variable template that always evaluates to `false` at compile time,
+regardless of the type arguments. Useful for `static_assert` in `if constexpr`
+branches before C++23.
+
+```cpp
+template <typename... Ts>
+constexpr bool always_false_v = false;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+#include <concepts>
+
+template <typename T>
+auto f(T) {
+    if constexpr (std::integral<T>) {
+        // integral path
+    } else {
+        // Before C++23, a plain static_assert(false) is ill-formed here.
+        // Depending on T makes it well-formed:
+        static_assert(stdx::always_false_v<T>,
+                      "f must be instantiated with an integral type");
+    }
+}
+```
+
+---
+
+## `apply_sequence`
+
+Unpacks a `type_list`, `value_list`, or `std::integer_sequence` and passes all
+elements as a variadic template argument pack to a function object.
+
+```cpp
+template <typename L>
+constexpr static auto apply_sequence = /* detail */;
+// Called as: apply_sequence<L>(callable)
+```
+
+**Example — sum a type list**
+
+```cpp
+#include <stdx/type_traits.hpp>
+#include <type_traits>
+
+using L1 = stdx::type_list<std::integral_constant<int, 1>,
+                            std::integral_constant<int, 2>>;
+int x = stdx::apply_sequence<L1>(
+    [] <typename... Ts> () { return (0 + ... + Ts::value); });
+// x == 3
+
+using L2 = stdx::value_list<1, 2>;
+int y = stdx::apply_sequence<L2>(
+    [] <auto... Vs> () { return (0 + ... + Vs); });
+// y == 3
+```
+
+**Example — with `std::integer_sequence`**
+
+```cpp
+using L3 = std::make_index_sequence<3>;
+auto z = stdx::apply_sequence<L3>(
+    [] <auto... Vs> () { return (std::size_t{0} + ... + Vs); });
+// z == 3
+```
+
+<Note>
+  If you need to iterate the pack one element at a time rather than fold over
+  it, use [`template_for_each`](#template_for_each) instead.
+</Note>
+
+---
+
+## `conditional_t`
+
+An alias template equivalent to
+[`std::conditional_t`](https://en.cppreference.com/w/cpp/types/conditional),
+implemented with fewer template instantiations than the typical standard
+library approach.
+
+```cpp
+template <bool B, typename T, typename U>
+using conditional_t = /* T if B, else U */;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+using T = stdx::conditional_t<true,  int, double>;   // int
+using U = stdx::conditional_t<false, int, double>;   // double
+```
+
+---
+
+## `is_complete_v`
+
+True for complete types, false for incomplete (forward-declared) types.
+
+```cpp
+template <typename T>
+constexpr bool is_complete_v = /* ... */;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+struct Incomplete;  // declared but not defined
+
+static_assert(not stdx::is_complete_v<Incomplete>);
+static_assert(stdx::is_complete_v<int>);
+```
+
+---
+
+## `is_function_object_v`
+
+True if a type is a function object (i.e. has a unique `operator()`), including
+generic lambdas.
+
+```cpp
+template <typename T>
+constexpr bool is_function_object_v = /* ... */;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+void f() {}
+auto const lam     = []{};
+auto const gen_lam = []<typename>(){};
+
+static_assert(not stdx::is_function_object_v<decltype(f)>);
+static_assert(    stdx::is_function_object_v<decltype(lam)>);
+static_assert(    stdx::is_function_object_v<decltype(gen_lam)>);
+```
+
+---
+
+## `is_same_template_v`
+
+True if two types are specialisations of the same base template.
+
+```cpp
+template <typename T, typename U>
+constexpr bool is_same_template_v = /* ... */;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+#include <vector>
+#include <list>
+
+static_assert(    stdx::is_same_template_v<std::vector<int>, std::vector<float>>);
+static_assert(not stdx::is_same_template_v<std::vector<int>, std::list<int>>);
+```
+
+---
+
+## `is_same_unqualified_v`
+
+True if two types are the same after stripping top-level cv-qualifiers and
+references (i.e. after applying `remove_cvref_t`).
+
+```cpp
+template <typename T, typename U>
+constexpr bool is_same_unqualified_v = /* ... */;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+static_assert(    stdx::is_same_unqualified_v<int, int const&>);
+static_assert(not stdx::is_same_unqualified_v<int, void>);
+```
+
+---
+
+## `is_scoped_enum_v`
+
+True if a type is a scoped enumeration (i.e. declared with `enum struct` or
+`enum class`). Backports [`std::is_scoped_enum_v`](https://en.cppreference.com/w/cpp/types/is_scoped_enum)
+from C++23.
+
+```cpp
+template <typename E>
+constexpr bool is_scoped_enum_v = /* ... */;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+enum class Scoped { A, B };
+enum Unscoped { X, Y };
+
+static_assert(    stdx::is_scoped_enum_v<Scoped>);
+static_assert(not stdx::is_scoped_enum_v<Unscoped>);
+```
+
+---
+
+## `is_specialization_of_v` / `is_value_specialization_of_v`
+
+Detect whether a type is a specialisation of a given template.
+
+```cpp
+// For templates with type parameters only
+template <typename U, template <typename...> typename T>
+constexpr bool is_specialization_of_v = /* ... */;
+
+// Synonym
+template <typename U, template <typename...> typename T>
+constexpr bool is_type_specialization_of_v = is_specialization_of_v<U, T>;
+
+// For templates with non-type (value) parameters only
+template <typename U, template <auto...> typename T>
+constexpr bool is_value_specialization_of_v = /* ... */;
+```
+
+A unified function form works for both:
+
+```cpp
+template <typename U, template <typename...> typename T>
+constexpr auto is_specialization_of() -> std::bool_constant<...>;
+
+template <typename U, template <auto...> typename T>
+constexpr auto is_specialization_of() -> std::bool_constant<...>;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+#include <optional>
+
+using O = std::optional<int>;
+
+static_assert(    stdx::is_specialization_of_v<O, std::optional>);
+static_assert(not stdx::is_specialization_of_v<int, std::optional>);
+
+template <auto N> struct S;
+using T = S<0>;
+static_assert(stdx::is_value_specialization_of_v<T, S>);
+
+// Unified function form
+static_assert(stdx::is_specialization_of<O, std::optional>());
+static_assert(stdx::is_specialization_of<T, S>());
+```
+
+<Note>
+  `is_specialization_of_v` is suitable for templates whose parameters are all
+  types. For templates whose parameters are all values, use
+  `is_value_specialization_of_v`. Templates with a mixture of type and value
+  parameters cannot currently be handled by either.
+</Note>
+
+---
+
+## `is_structural_v`
+
+True when a type is a
+[structural type](https://en.cppreference.com/w/cpp/language/template_parameters#Non-type_template_parameter)
+suitable for use as a non-type template parameter.
+
+```cpp
+template <typename T>
+constexpr bool is_structural_v = /* ... */;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+#include <string>
+
+static_assert(    stdx::is_structural_v<int>);
+static_assert(not stdx::is_structural_v<std::string>);
+```
+
+<Note>
+  Detecting structurality is not yet possible in the completely general case.
+  Some structural types will still produce `false`. There should be no false
+  positives.
+</Note>
+
+---
+
+## `nth_t`
+
+Extracts the Nth type from a parameter pack (zero-indexed).
+
+```cpp
+// nth_t<Index, Ts...>
+template <unsigned int N, typename... Ts>
+using nth_t = /* Ts[N] */;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+static_assert(std::is_same_v<stdx::nth_t<1, int, float, bool>, float>);
+```
+
+---
+
+## `nth_v`
+
+Extracts the Nth value from a non-type template parameter pack (zero-indexed).
+
+```cpp
+// nth_v<Index, Vs...>
+template <unsigned int N, auto... Vs>
+constexpr auto nth_v = /* Vs[N] */;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+static_assert(stdx::nth_v<1, 6, 28, 496> == 28);
+```
+
+---
+
+## `remove_cvref_t`
+
+Removes top-level cv-qualifiers and references from a type. Backports
+[`std::remove_cvref_t`](https://en.cppreference.com/w/cpp/types/remove_cvref)
+from C++20.
+
+```cpp
+template <typename T>
+using remove_cvref_t = std::remove_cv_t<std::remove_reference_t<T>>;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+static_assert(std::is_same_v<stdx::remove_cvref_t<int const&>, int>);
+static_assert(std::is_same_v<stdx::remove_cvref_t<int&&>, int>);
+```
+
+---
+
+## `template_for_each`
+
+Iterates a `type_list`, `value_list`, or `std::integer_sequence` element by
+element, calling a function template once per element.
+
+```cpp
+template <typename L>
+constexpr static auto template_for_each = /* detail */;
+// Called as: template_for_each<L>(callable)
+```
+
+**Example — iterate a type list**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+using L1 = stdx::type_list<std::integral_constant<int, 1>,
+                            std::integral_constant<int, 2>>;
+int x{};
+stdx::template_for_each<L1>([&] <typename T> () { x += T::value; });
+// x == 3
+
+using L2 = stdx::value_list<1, 2>;
+int y{};
+stdx::template_for_each<L2>([&] <auto V> () { y += V; });
+// y == 3
+```
+
+**Example — with `std::integer_sequence`**
+
+```cpp
+using L3 = std::make_index_sequence<3>;
+std::size_t z{};
+stdx::template_for_each<L3>([&] <auto V> () { z += V; });
+// z == 3  (0 + 1 + 2)
+```
+
+<Note>
+  A primary use case of `template_for_each` is iterating over tag types without
+  requiring those types to be complete.
+</Note>
+
+---
+
+## `to_underlying`
+
+Converts an enumeration value to its underlying integer type. Backports
+[`std::to_underlying`](https://en.cppreference.com/w/cpp/utility/to_underlying)
+from C++23.
+
+```cpp
+template <typename E>
+constexpr auto to_underlying(E e) noexcept -> /* underlying_type_t<E> */;
+```
+
+Also provides:
+
+```cpp
+template <typename E>
+using underlying_type_t = decltype(to_underlying(std::declval<E>()));
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+enum struct Color : std::uint8_t { Red = 1, Green = 2, Blue = 3 };
+
+auto v = stdx::to_underlying(Color::Green);  // std::uint8_t{2}
+```
+
+---
+
+## `type_list` and `value_list`
+
+Empty structs templated over type or non-type template parameter packs.
+Used as compile-time sequences with [`template_for_each`](#template_for_each)
+and [`apply_sequence`](#apply_sequence).
+
+```cpp
+template <typename... Ts>  struct type_list  {};
+template <auto... Vs>      struct value_list {};
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+using Types  = stdx::type_list<int, double, bool>;
+using Values = stdx::value_list<1, 2, 3>;
+```
+
+---
+
+## `type_or_t`
+
+An alias template that applies a predicate to a type and returns either the
+type itself (if the predicate is true) or a default type (if false).
+
+```cpp
+template <template <typename> typename P, typename X, typename Y = void>
+using type_or_t = conditional_t<P<X>::value, X, Y>;
+```
+
+**Example**
+
+```cpp
+#include <stdx/type_traits.hpp>
+#include <type_traits>
+
+using A = int*;
+using T = stdx::type_or_t<std::is_pointer, A>;         // A  (is a pointer)
+
+using B = int;
+using X = stdx::type_or_t<std::is_pointer, B>;         // void (not a pointer, default)
+using Y = stdx::type_or_t<std::is_pointer, B, float>;  // float (explicit default)
+```

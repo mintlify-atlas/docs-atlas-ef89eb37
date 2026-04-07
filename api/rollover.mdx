@@ -1,0 +1,151 @@
+---
+title: "rollover.hpp"
+description: "Unsigned arithmetic with defined rollover semantics (rollover_t), overload-selection priority tags (priority_t), and latched/cached values."
+---
+
+## `rollover_t`
+
+```cpp
+#include <stdx/rollover.hpp>
+```
+
+`stdx::rollover_t<T>` wraps an unsigned integral type and provides arithmetic
+with **well-defined overflow and underflow semantics**. It also defines
+a cyclic `cmp_less` comparison suitable for applications like hardware timers
+that roll over.
+
+### Construction
+
+```cpp
+// Explicit underlying type
+auto x = stdx::rollover_t<std::uint8_t>{};
+
+// Deduced from the argument (must be unsigned)
+auto y = stdx::rollover_t{1u}; // rollover_t<unsigned int>
+```
+
+<Note>
+  The template argument `T` must be an unsigned integral type. A
+  `static_assert` fires at instantiation time if it is not.
+</Note>
+
+### Arithmetic
+
+All standard arithmetic operators are provided and wrap around on overflow /
+underflow, just as unsigned integer arithmetic does in C++.
+
+```cpp
+using R8 = stdx::rollover_t<std::uint8_t>;
+
+auto a = R8{250u};
+auto b = R8{10u};
+
+auto sum  = a + b;   // R8{4}   (wraps: 260 % 256 == 4)
+auto diff = a - b;   // R8{240}
+auto prod = R8{16u} * R8{20u}; // R8{64} (320 % 256 == 64)
+```
+
+Supported operators: `+`, `-`, `*`, `/`, `%`, unary `+`, unary `-`,
+`++`/`--` (pre and post), and their compound-assignment counterparts.
+
+You can also convert the wrapped value back to the underlying type:
+
+```cpp
+R8 r{42u};
+std::uint8_t v = r.as_underlying(); // 42
+std::uint8_t w = static_cast<std::uint8_t>(r); // same
+```
+
+### Comparison semantics
+
+Equality (`==`, `!=`) works normally. The ordering operators (`<`, `<=`, `>`,
+`>=`) are **deleted** because they are neither antisymmetric nor transitive in
+a cyclic space.
+
+Instead, use `cmp_less`:
+
+```cpp
+using R8 = stdx::rollover_t<std::uint8_t>;
+bool result = cmp_less(R8{1u}, R8{5u}); // true
+```
+
+`cmp_less(lhs, rhs)` considers `lhs` to be less than `rhs` when `lhs` lies in
+the **lower half** of the cyclic window centred on `rhs`. For an 8-bit type
+(256 values), exactly 128 values are below any given value and 128 are above.
+
+<Warning>
+  `cmp_less` is **not** a strict weak order. Do not use it as a comparator for
+  `std::sort` or similar algorithms unless you can guarantee that all values
+  span at most half the bit range.
+</Warning>
+
+**Example** (3-bit rollover, 8 values: 0–7):
+
+For the value `5`:
+- Values less than `5`: `1`, `2`, `3`, `4`
+- Values greater than `5`: `6`, `7`, `0`, `1`
+
+Note the non-transitivity: `1 < 3`, `3 < 5`, `5 < 7`, and `7 < 1`.
+
+### `std::chrono` integration
+
+`rollover_t` integrates naturally with `std::chrono` duration and time_point
+types:
+
+```cpp
+using ro_t          = stdx::rollover_t<std::uint32_t>;
+using ro_duration_t = std::chrono::duration<ro_t, std::micro>;
+using ro_time_pt_t  = std::chrono::time_point<std::chrono::local_t,
+                                              ro_duration_t>;
+```
+
+This models a 32-bit hardware timer running at 1 µs resolution that wraps
+around after ~4295 seconds. Use `cmp_less` to compare time points, with the
+constraint that no two events are scheduled more than ~35.8 minutes apart.
+
+---
+
+## `priority_t` / `priority`
+
+```cpp
+#include <stdx/priority.hpp>
+```
+
+`stdx::priority_t<N>` is a tag type used to **select among multiple overloads**
+at compile time. `priority_t<N>` inherits from `priority_t<N-1>`, so a higher
+`N` takes precedence over a lower `N` in overload resolution.
+
+`stdx::priority<N>` is a `constexpr` value of type `priority_t<N>`.
+
+### Usage
+
+```cpp
+template </* strong constraint */ T>
+auto f(T t, stdx::priority_t<2>) {
+    // Highest priority: called when T satisfies the strong constraint
+}
+
+template </* weaker constraint */ T>
+auto f(T t, stdx::priority_t<1>) {
+    // Called when the highest-priority overload is not viable
+}
+
+template <typename T>
+auto f(T t, stdx::priority_t<0>) {
+    // Fallback: no constraints
+}
+
+// At the call site, pass the highest priority you want to consider
+auto result = f(value, stdx::priority<2>);
+```
+
+Because `priority_t<2>` derives from `priority_t<1>` which derives from
+`priority_t<0>`, the compiler walks up the inheritance chain until it finds the
+first viable overload — giving a clean priority ordering without `enable_if`
+chains.
+
+<Tip>
+  Assign `priority_t<0>` to the most permissive (unconstrained) fallback and
+  use higher numbers for more-constrained overloads. Call sites always pass the
+  maximum priority number.
+</Tip>

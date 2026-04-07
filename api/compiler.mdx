@@ -1,0 +1,128 @@
+---
+title: "compiler.hpp"
+description: "Portability macros for compiler attributes, keywords, and diagnostic pragmas that resolve to the correct spelling for GCC and Clang."
+---
+
+```cpp
+#include <stdx/compiler.hpp>
+```
+
+`compiler.hpp` provides macros that abstract over compiler-specific attributes
+and keywords. Each macro expands to the appropriate spelling on the current
+compiler, or is silently empty when the attribute is not supported.
+
+<Note>
+  This header is included transitively by most other `stdx` headers. You
+  rarely need to include it directly.
+</Note>
+
+---
+
+## Inlining
+
+| Macro          | Expands to (Clang / GCC)              | Purpose                                             |
+| -------------- | ------------------------------------- | --------------------------------------------------- |
+| `ALWAYS_INLINE` | `inline __attribute__((always_inline))` | Force the compiler to inline the decorated function |
+| `NEVER_INLINE`  | `__attribute__((noinline))`           | Prevent the compiler from inlining the function     |
+| `FLATTEN`       | `__attribute__((flatten))`            | Inline every function call inside the decorated function |
+
+```cpp
+ALWAYS_INLINE auto fast_path(int x) -> int { return x * 2; }
+NEVER_INLINE  auto slow_path(int x) -> int { return expensive(x); }
+```
+
+---
+
+## Constant evaluation keywords
+
+| Macro        | C++20 compilers     | C++17 compilers  |
+| ------------ | ------------------- | ---------------- |
+| `CONSTEVAL`  | `consteval`         | `constexpr`      |
+| `CONSTINIT`  | `constinit`         | `[[clang::require_constant_initialization]]` (Clang) or empty (GCC) |
+| `CONSTEVAL_UDL` | `constexpr` (Clang) or `CONSTEVAL` (GCC) | — |
+
+```cpp
+CONSTEVAL auto compute() -> int { return 42; }
+CONSTINIT int g_counter = 0;
+```
+
+<Note>
+  `CONSTEVAL_UDL` exists because Clang does not yet allow `consteval` on
+  user-defined literal operators. Use `CONSTEVAL_UDL` on UDL
+  `operator""` functions to get the strongest available guarantee on every
+  compiler.
+</Note>
+
+---
+
+## Clang-specific attributes
+
+These macros are non-empty only on Clang; on GCC they expand to nothing.
+
+| Macro           | Clang expansion              | Purpose                                                       |
+| --------------- | ---------------------------- | ------------------------------------------------------------- |
+| `MUSTTAIL`      | `[[clang::musttail]]`        | Enforce that a `return` statement is a tail call              |
+| `LIFETIMEBOUND` | `[[clang::lifetimebound]]`   | Warn when a returned reference outlives its bound argument    |
+
+```cpp
+// Guarantee a tail call (Clang only; silently ignored on GCC)
+MUSTTAIL return recursive_helper(n - 1);
+
+// Warn if the caller stores the returned reference past the argument's lifetime
+auto get_ref(Container const& c LIFETIMEBOUND) -> Element const&;
+```
+
+---
+
+## Diagnostic pragmas
+
+Two helper macros wrap `_Pragma` for suppressing warnings in a
+compiler-portable way.
+
+| Macro                    | Purpose                                                 |
+| ------------------------ | ------------------------------------------------------- |
+| `STDX_PRAGMA(X)`         | Emit `#pragma clang X` on Clang or `#pragma GCC X` on GCC |
+| `STDX_DO_PRAGMA(X)`      | Low-level `_Pragma(#X)` — prefer `STDX_PRAGMA`          |
+
+```cpp
+STDX_PRAGMA(diagnostic push)
+STDX_PRAGMA(diagnostic ignored "-Wold-style-cast")
+// ... code that may trigger the warning ...
+STDX_PRAGMA(diagnostic pop)
+```
+
+---
+
+## Deleted functions with a reason
+
+`STDX_DELETED(reason)` attaches a human-readable message to a deleted function
+on compilers that support C++26's `= delete("reason")` syntax, and falls back
+to plain `= delete` otherwise.
+
+```cpp
+auto operator<(MyType, MyType)
+    -> bool STDX_DELETED("Use cmp_less() instead — operator< is non-transitive.");
+```
+
+---
+
+## Attribute namespaces
+
+`USING_ATTR_NS` expands to `using clang:` on Clang and `using gnu:` on GCC.
+It is used internally to write attribute-using declarations portably.
+
+---
+
+## NRVO helper
+
+`STDX_NRVO(x)` expands to `std::move(x)` on Clang (which sometimes fails to
+apply NRVO and needs an explicit move) and to `x` on GCC (where NRVO is more
+reliable).
+
+```cpp
+auto make_result() -> MyType {
+    MyType result;
+    // ... populate result ...
+    return STDX_NRVO(result);
+}
+```

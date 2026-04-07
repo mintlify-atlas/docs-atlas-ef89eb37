@@ -1,0 +1,110 @@
+---
+title: 'numeric'
+description: 'Variadic numeric algorithms: transform_reduce and transform_reduce_n, extending std::transform_reduce with multiple input ranges.'
+---
+
+`#include <stdx/numeric.hpp>`
+
+Provides variadic extensions of numeric algorithms. The relationship to the
+standard is the same as `stdx::transform` to `std::transform`: additional
+input iterator arguments allow n-ary reduction over multiple ranges in a
+single pass.
+
+---
+
+## `transform_reduce`
+
+Similar to
+[`std::transform_reduce`](https://en.cppreference.com/w/cpp/algorithm/transform_reduce),
+but variadic in its inputs.
+
+```cpp
+template <typename T, typename InputIt, typename ROp, typename TOp,
+          typename... InputItN>
+constexpr auto transform_reduce(InputIt first, InputIt last, T init,
+                                ROp rop, TOp top,
+                                InputItN... first_n) -> T;
+```
+
+| Parameter | Description |
+|---|---|
+| `first`, `last` | Iterator range for the primary input sequence |
+| `init` | Initial value for the reduction; also fixes the return type `T` |
+| `rop` | Binary reduction operation (e.g. `std::plus<>{}`) |
+| `top` | N-ary transform operation applied to one element from each range |
+| `first_n...` | Start iterators for additional input ranges |
+
+<Note>
+  The return type is the first template parameter `T`. Naming it explicitly
+  avoids the common pitfall of summing `double`s with `0` (an `int`) as the
+  initial value.
+</Note>
+
+<Warning>
+  Unlike `stdx::transform`, the return type does not include the advanced
+  iterators. `stdx::transform_reduce` violates the Law of Useful Return — just
+  like `std::transform_reduce` — because the accumulation result is typically
+  all that is needed.
+</Warning>
+
+<Note>
+  `stdx::transform_reduce` is `constexpr` in C++20 and later because it uses
+  [`std::invoke`](https://en.cppreference.com/w/cpp/utility/functional/invoke).
+</Note>
+
+**Example — dot product of two vectors**
+
+```cpp
+#include <stdx/numeric.hpp>
+#include <array>
+#include <functional>
+
+int main() {
+    std::array<double, 3> a{1.0, 2.0, 3.0};
+    std::array<double, 3> b{4.0, 5.0, 6.0};
+
+    // Explicitly name T = double to avoid int truncation
+    double result = stdx::transform_reduce<double>(
+        a.begin(), a.end(), 0.0,
+        std::plus<double>{},
+        std::multiplies<double>{},
+        b.begin());
+    // result == 32.0  (1*4 + 2*5 + 3*6)
+}
+```
+
+---
+
+## `transform_reduce_n`
+
+Like `transform_reduce`, but takes an iterator and a count instead of two
+iterators.
+
+```cpp
+template <typename T, typename InputIt, typename Size, typename ROp,
+          typename TOp, typename... InputItN>
+constexpr auto transform_reduce_n(InputIt first, Size n, T init,
+                                  ROp rop, TOp top,
+                                  InputItN... first_n) -> T;
+```
+
+**Example — partial dot product**
+
+```cpp
+#include <stdx/numeric.hpp>
+#include <array>
+#include <functional>
+
+int main() {
+    std::array<int, 5> a{1, 2, 3, 4, 5};
+    std::array<int, 5> b{1, 1, 1, 1, 1};
+
+    // Sum of first 3 products only
+    int result = stdx::transform_reduce_n<int>(
+        a.begin(), 3, 0,
+        std::plus<int>{},
+        std::multiplies<int>{},
+        b.begin());
+    // result == 6  (1 + 2 + 3)
+}
+```

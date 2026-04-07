@@ -1,0 +1,366 @@
+---
+title: 'Compile-time programming'
+description: 'Compile-time strings, formatting, concepts, type lists, and better static_assert messages with stdx.'
+---
+
+stdx provides a rich set of tools for metaprogramming and compile-time computation. This guide covers compile-time strings and formatting, concepts, type and value lists, and enhanced `static_assert` diagnostics.
+
+## `ct_string`: strings as NTTPs
+
+`ct_string` is a compile-time string that can be used as a non-type template parameter (NTTP). This allows string values to be embedded directly in types, enabling powerful name-based template dispatch and zero-cost abstractions.
+
+<Note>
+`ct_string` requires C++20 and compiler support for structural types as NTTPs ([P0732](https://wg21.link/p0732)).
+</Note>
+
+```cpp
+#include <stdx/ct_string.hpp>
+
+template <stdx::ct_string S>
+struct named_thing { /* ... */ };
+
+auto my_thing = named_thing<"mine">{};
+```
+
+When `"mine"` is used as a template argument, it constructs a `ct_string` NTTP via deduction — this is C++20 placeholder type syntax for NTTPs.
+
+### Interface
+
+```cpp
+template <stdx::ct_string S>
+void f() {
+    // size and emptiness
+    constexpr std::size_t sz   = S.size();
+    constexpr bool        empty = S.empty();
+
+    // comparison
+    constexpr bool eq = (S == S);
+
+    // concatenation
+    using namespace stdx::ct_string_literals;
+    constexpr auto a = "abc"_cts;
+    constexpr auto b = "def"_cts;
+    constexpr auto c = a + b;       // "abcdef"
+
+    // splitting at first occurrence of a character
+    constexpr auto p = stdx::split<S, '/'>();
+    // p.first  == everything before '/'
+    // p.second == everything after  '/'
+    // if '/' is absent: p.first == S, p.second is empty
+
+    // range-for iteration
+    for (auto ch : S) { /* ... */ }
+
+    // explicit conversion to string_view
+    constexpr auto sv = static_cast<std::string_view>(S);
+
+    // underlying null-terminated char array
+    const auto& chars = S.value; // includes the null terminator
+}
+```
+
+<Note>
+`size()` and `empty()` are always `constexpr`. The `size()` value is the number of characters *without* the null terminator; `S.value` contains it.
+</Note>
+
+### User-defined literals
+
+```cpp
+using namespace stdx::literals; // or stdx::ct_string_literals
+
+constexpr auto s = "Hello"_cts; // stdx::ct_string{"Hello"}
+```
+
+### `cts_t`: wrapping a `ct_string` in a type
+
+`cts_t<S>` wraps a `ct_string` value into a type, analogously to how `std::integral_constant<int, N>` wraps an `int` value. This preserves compile-time properties when passing strings through generic code:
+
+```cpp
+using namespace stdx::literals;
+
+constexpr auto s = "hello"_ctst;  // stdx::cts_t<"hello">
+
+// implicit conversion to ct_string, or explicit with unary +
+template <stdx::ct_string S>
+constexpr bool always_true = true;
+
+static_assert(always_true<s>);   // implicit
+static_assert(always_true<+s>);  // explicit
+```
+
+See the [ct-string API reference](/api/ct-string) for details.
+
+## `ct_format`: compile-time formatting
+
+`ct_format` formats strings at compile time, with the format string as a template argument and format arguments as function arguments.
+
+<Note>
+`ct_format` requires C++20. On freestanding implementations, format specifiers are limited to `{}` and `{:x}`.
+</Note>
+
+```cpp
+#include <stdx/ct_format.hpp>
+
+// result holds the format string (as cts_t) and a tuple of runtime args
+auto s = stdx::ct_format<"Hello {} {}">(42, 17);
+// s is format_result{"Hello {} {}"_ctst, stdx::tuple{42, 17}}
+```
+
+### Compile-time arguments with `CX_VALUE`
+
+Wrapping a compile-time value in `CX_VALUE(...)` causes it to be formatted immediately, reducing the runtime argument tuple:
+
+```cpp
+auto s = stdx::ct_format<"Hello {} {}">(CX_VALUE(42), 17);
+// s is format_result{"Hello 42 {}"_ctst, stdx::tuple{17}}
+```
+
+When all arguments are compile-time, the result degenerates to a fully-formatted string:
+
+```cpp
+auto s = stdx::ct_format<"Hello {} {}">(CX_VALUE(42), CX_VALUE(17));
+// s is format_result{"Hello 42 17"_ctst, stdx::tuple{}}
+
+// a fully-resolved format_result implicitly converts to ct_string:
+template <stdx::ct_string S> auto f() { /* ... */ };
+f<stdx::ct_format<"Hello {}">(CX_VALUE(42))>(); // equivalent to f<"Hello 42">()
+```
+
+### Types and enum values as format arguments
+
+```cpp
+enum struct E { value };
+auto s = stdx::ct_format<"type={} enum={}">(CX_VALUE(int), CX_VALUE(E::value));
+// s is format_result{"type=int enum=value"_ctst, stdx::tuple{}}
+```
+
+### `STDX_CT_FORMAT` macro
+
+The macro `STDX_CT_FORMAT` automatically wraps compile-time-friendly arguments, so manual `CX_VALUE` is not needed:
+
+```cpp
+auto s = STDX_CT_FORMAT("Hello {} {}", 42, int);
+// equivalent to ct_format<"Hello {} {}">(CX_VALUE(42), CX_VALUE(int))
+// s is format_result{"Hello 42 int"_ctst, stdx::tuple{}}
+
+// runtime variables are left as-is
+auto x = compute_value();
+auto r = STDX_CT_FORMAT("x={} type={}", x, int);
+// s is format_result{"x={} type=int"_ctst, stdx::tuple{x}}
+```
+
+Compile-time-friendly arguments include: `constexpr static` variables, `const` integral variables, template arguments, literals, and types.
+
+See the [ct-format API reference](/api/ct-format) for details.
+
+## Concepts
+
+`concepts.hpp` polyfills standard C++20 concepts for C++17 (as compile-time boolean values) and adds several non-standard but widely useful ones.
+
+Standard concepts provided: `same_as`, `derived_from`, `convertible_to`, `integral`, `signed_integral`, `unsigned_integral`, `floating_point`, `equality_comparable`, `totally_ordered`, `invocable`, `predicate`, `range`.
+
+### `callable`
+
+`callable` is satisfied by any function, function pointer, or object with `operator()`. Importantly, it is also satisfied by **generic lambdas** whose `operator()` is itself a template:
+
+```cpp
+auto f = []() -> void {};
+static_assert(stdx::callable<decltype(f)>);
+
+auto generic = [](auto x) { return x + 1; };
+static_assert(stdx::callable<decltype(generic)>);
+```
+
+### `complete`
+
+`complete` constrains a type to be fully defined (not a forward declaration):
+
+```cpp
+struct incomplete; // forward declaration only
+
+static_assert(not stdx::complete<incomplete>);
+static_assert(stdx::complete<int>);
+```
+
+### `has_trait`
+
+`has_trait` turns any standard (or custom) type trait into a concept, bridging the large number of `std::is_*` traits into the concepts vocabulary with minimal boilerplate:
+
+```cpp
+template <stdx::has_trait<std::is_class> T>
+auto f(T) -> void {
+    // callable only with class types
+}
+```
+
+A "type trait" here is any class template with a `constexpr static bool value` member.
+
+### `same_as_unqualified`
+
+`same_as_unqualified` matches two types that are the same after stripping cv-qualifiers and references. It is useful for constraining hidden friends and avoiding combinatorial overload sets:
+
+```cpp
+struct S {
+    // instead of 8 overloads with all combinations of & && const volatile:
+    template <stdx::same_as_unqualified<S> Self>
+    friend auto f(Self&& s) {
+        // Self is perfectly forwarded
+    }
+};
+```
+
+### `same_template_as`
+
+`same_template_as` is satisfied when two types are specializations of the same base template:
+
+```cpp
+static_assert(stdx::same_template_as<std::vector<int>, std::vector<float>>);
+static_assert(not stdx::same_template_as<std::vector<int>, std::list<int>>);
+```
+
+See the [concepts API reference](/api/concepts) for the full list.
+
+## Type and value lists
+
+`type_list` and `value_list` are simple tag types for carrying packs of types or values through template metaprograms:
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+using Types  = stdx::type_list<int, float, bool>;
+using Values = stdx::value_list<1, 2, 3>;
+```
+
+### `template_for_each`
+
+Iterate over every element of a list, calling a function template for each one:
+
+```cpp
+using L = stdx::type_list<
+    std::integral_constant<int, 1>,
+    std::integral_constant<int, 2>>;
+
+int sum{};
+stdx::template_for_each<L>([&]<typename T>() {
+    sum += T::value;
+});
+// sum == 3
+
+using V = stdx::value_list<10, 20, 30>;
+int total{};
+stdx::template_for_each<V>([&]<auto N>() {
+    total += N;
+});
+// total == 60
+```
+
+Works with `std::integer_sequence` too:
+
+```cpp
+using Seq = stdx::make_index_sequence<4>;
+stdx::template_for_each<Seq>([&]<auto I>() {
+    // I == 0, 1, 2, 3
+});
+```
+
+### `apply_sequence`
+
+`apply_sequence` unpacks a list and passes its elements as a variadic pack to a single call:
+
+```cpp
+using L = stdx::type_list<
+    std::integral_constant<int, 1>,
+    std::integral_constant<int, 2>>;
+
+int result = stdx::apply_sequence<L>([]<typename... Ts>() {
+    return (0 + ... + Ts::value); // fold over the whole pack at once
+});
+// result == 3
+
+using V = stdx::value_list<1, 2, 3>;
+int r2 = stdx::apply_sequence<V>([]<auto... Vs>() {
+    return (0 + ... + Vs);
+});
+// r2 == 6
+```
+
+<Tip>
+Use `template_for_each` when you want to visit each element individually (especially when tag types might be incomplete). Use `apply_sequence` when you need the whole pack available at once for a fold expression or similar.
+</Tip>
+
+## `CX_VALUE`: wrapping non-structural types as NTTPs
+
+`CX_VALUE(expr)` wraps any literal-type expression in a `constexpr` callable so it can be passed as a non-type template argument — even if the type is not structural (e.g., has private members):
+
+```cpp
+#include <stdx/utility.hpp>
+
+// std::string_view is not a structural type, so it can't be a direct NTTP.
+// Wrap it with CX_VALUE:
+constexpr auto ts_value = CX_VALUE(std::string_view{});
+auto o = stdx::optional<std::string_view,
+                        stdx::tombstone_value<ts_value>>{};
+```
+
+<Note>
+`CX_VALUE` requires C++20 (lambda expressions as NTTPs). The wrapped type must still be a literal type, but need not be structural.
+</Note>
+
+## `ct<>`: universal compile-time wrapper
+
+`ct<V>()` is a convenience factory that wraps a compile-time value in the most appropriate type:
+
+```cpp
+#include <stdx/utility.hpp>
+
+// integral / enumeration → std::integral_constant
+constexpr auto x = stdx::ct<42>();    // std::integral_constant<int, 42>
+
+enum struct E { A, B };
+constexpr auto y = stdx::ct<E::A>(); // std::integral_constant<E, E::A>
+
+// type → stdx::type_identity
+constexpr auto z = stdx::ct<int>();  // stdx::type_identity<int>
+
+// string literal → stdx::cts_t
+constexpr auto s = stdx::ct<"Hi">(); // stdx::cts_t<"Hi">
+```
+
+## Enhanced `static_assert` with `STATIC_ASSERT`
+
+`STATIC_ASSERT` is a macro that produces formatted, human-readable compile-time error messages using `ct_format` under the hood:
+
+```cpp
+#include <stdx/static_assert.hpp>
+
+template <typename T>
+constexpr auto f() {
+    STATIC_ASSERT(std::is_integral<T>,
+                  "f() requires an integral type, got {}", T);
+}
+
+f<float>(); // compile-time error with the formatted message
+```
+
+With clang 15+ or GCC 13.2+, the error output includes the formatted string:
+
+```bash
+note: because 'static_assert<ct_string<47>{{"f() requires an integral type, got float"}}>'
+      evaluated to false
+```
+
+After C++26, the error message is even cleaner:
+
+```bash
+error: static assertion failed: f() requires an integral type, got float
+```
+
+<Note>
+All format arguments to `STATIC_ASSERT` must be known at compile time — they are passed through `ct_format` internally.
+</Note>
+
+<Warning>
+On freestanding implementations, format specifiers are limited to `{}` and `{:x}`, matching the constraints of `ct_format`.
+</Warning>
+
+See the [static-assert API reference](/api/static-assert) and [ct-format API reference](/api/ct-format) for details.

@@ -1,0 +1,233 @@
+---
+title: "tuple.hpp"
+description: "A C++20 tuple implementation mirroring std::tuple, with extra functionality and faster compile times."
+---
+
+`stdx::tuple` provides a tuple implementation that mirrors [`std::tuple`](https://en.cppreference.com/w/cpp/utility/tuple). It works the same way as `std::tuple` in most cases, but offers additional member functions, SFINAE-friendly `get`, and faster compilation times. All functions on tuples are `constexpr`-capable.
+
+```cpp
+#include <stdx/tuple.hpp>
+```
+
+<Note>
+`tuple` is available only in C++20 and later.
+</Note>
+
+## Element types and size
+
+Query the compile-time element types and size of a tuple using `tuple_element_t` and `tuple_size_v`.
+
+```cpp
+template <typename T>
+constexpr auto tuple_size_v = /* implementation */;
+
+template <std::size_t I, typename T>
+using tuple_element_t = /* implementation */;
+```
+
+`stdx` provides only the `_t` and `_v` convenience aliases rather than the underlying `tuple_element` and `tuple_size` types, since they are the most commonly used forms and compile faster.
+
+## Constructing a tuple
+
+A tuple can be constructed with CTAD, `make_tuple`, or `forward_as_tuple`.
+
+```cpp
+auto t1 = stdx::tuple{1, 2};            // tuple<int, int>
+auto t2 = stdx::make_tuple(1, 2);       // the same
+auto t3 = stdx::forward_as_tuple(1, 2); // tuple<int&&, int&&>
+```
+
+`make_tuple` decays its arguments, just like `std::make_tuple`. Unlike `std::make_tuple`, it does **not** unwrap `std::reference_wrapper`.
+
+`forward_as_tuple` creates a tuple of forwarded references, like `std::forward_as_tuple`.
+
+## Accessing elements
+
+Use `get` by index or type, as with `std::tuple`:
+
+```cpp
+auto t = stdx::tuple{1, true}; // tuple<int, bool>
+
+auto x_by_index = get<0>(t); // int
+auto y_by_index = get<1>(t); // bool
+auto x_by_type  = get<int>(t);  // int
+auto y_by_type  = get<bool>(t); // bool
+```
+
+<Note>
+`stdx::get` is accessed by argument-dependent lookup (ADL).
+</Note>
+
+`get` by type is ambiguous if the type appears in the tuple more than once — the same behavior as `std::get`.
+
+Unlike `std::get`, `stdx::get` is **SFINAE-friendly**: if its instantiation would be ill-formed inside a function template, that template is silently removed from the overload set instead of producing a hard error.
+
+### Indexing with `index<N>` and `_idx`
+
+For index-based access you can also use subscript syntax:
+
+```cpp
+using namespace stdx::literals;
+
+auto t = stdx::tuple{1, true};
+
+auto x1 = t[stdx::index<0>]; // equivalent to get<0>(t)
+auto x2 = t[0_idx];          // same — _idx is a UDL for index<N>
+```
+
+`_idx` is a user-defined literal in the `stdx::literals` namespace. It is equivalent to using the `index` variable template directly.
+
+<Note>
+All access forms preserve the value category of the tuple. Accessing an `int` member of a `stdx::tuple const&` yields `int const&`.
+</Note>
+
+## Comparing tuples
+
+Comparing one `stdx::tuple` with another works the [same way](https://en.cppreference.com/w/cpp/utility/tuple/operator_cmp) as `std::tuple`, using `operator==` and the three-way comparison operator `<=>`.
+
+## Member functions
+
+### `apply`
+
+Calls a function with the tuple's elements unpacked as arguments.
+
+```cpp
+auto t = stdx::tuple{1, 2};
+auto sum = t.apply([] (auto... args) { return (args + ... + 0); }); // 3
+```
+
+`apply` is also available as a free function in [`tuple_algorithms.hpp`](/api/tuple-algorithms).
+
+### `fold_left` and `fold_right`
+
+Reduce a tuple to a single value using a binary operation. Both take an initial value and a binary function.
+
+```cpp
+auto t = stdx::tuple{1, 2, 3};
+auto sum1 = t.fold_left(0, std::plus{});  // ((0+1)+2)+3 = 6
+auto sum2 = t.fold_right(0, std::plus{}); // 0+(1+(2+3)) = 6
+```
+
+`fold_left` computes a left-fold `(((init op e0) op e1) op ...)`.
+`fold_right` computes a right-fold `(... op (e_{n-1} op init))`.
+
+Both folds can build up types in addition to values — the return type of the binary function may depend on its argument types, allowing the fold to produce a new type at each step:
+
+```cpp
+auto t1 = stdx::tuple{1, 2, 3};
+auto t2 = t1.fold_left(
+  stdx::tuple{},
+  [] (auto so_far, auto y) { return tuple_cat(so_far, stdx::tuple{y}); });
+// t1 and t2 have the same elements; intermediate fold types varied
+```
+
+<Note>
+`tuple_cat` is a free-function algorithm in [`tuple_algorithms.hpp`](/api/tuple-algorithms).
+</Note>
+
+### `join`
+
+Like `fold_left` but without an explicit initial value. Requires at least one element, or a default for the empty case.
+
+```cpp
+auto sum1 = stdx::tuple{1, 2, 3}.join(std::plus{});   // 6
+auto sum2 = stdx::tuple{1}.join(std::plus{});          // 1
+auto sum3 = stdx::tuple{}.join(42, std::plus{});       // 42 (default)
+```
+
+`join` is useful for string concatenation with a separator:
+
+```cpp
+using namespace std::string_literals;
+auto result = stdx::tuple{"hello"s, "world"s}.join(
+    [] (auto const& acc, auto const& s) { return acc + ", " + s; });
+// "hello, world"
+```
+
+## Indexed tuples
+
+`indexed_tuple` lets you look up elements by an arbitrary tag type rather than by position or by the stored type directly. This turns a tuple into a compile-time map.
+
+```cpp
+template <typename Key, typename Value> struct map_entry {
+    using key_t   = Key;
+    using value_t = Value;
+    value_t value;
+};
+template <typename T> using key_for = typename T::key_t;
+
+struct X;
+struct Y;
+
+auto t = stdx::make_indexed_tuple<key_for>(
+    map_entry<X, int>{42},
+    map_entry<Y, int>{17});
+
+auto x = get<X>(t).value; // 42
+auto y = get<Y>(t).value; // 17
+```
+
+Key points:
+
+- `X` and `Y` are forward-declared tag types — they need not be defined.
+- `make_indexed_tuple` accepts one or more type functions (here `key_for`) that define how to derive a lookup key from a stored type.
+- `get` works with the tag type, not the stored type or a numeric index.
+
+### `apply_indices`
+
+Convert a plain `tuple` to an `indexed_tuple` by attaching one or more index functions:
+
+```cpp
+auto t = stdx::tuple{map_entry<X, int>{42}}; // regular tuple
+auto i = stdx::apply_indices<key_for>(t);    // now indexed by key_for
+auto x = get<X>(i).value;                   // 42
+```
+
+## `one_of`
+
+`one_of` is a type that provides a convenient way to test whether a value equals any element of a set.
+
+```cpp
+auto is_taxicab(int x) -> bool {
+    return x == one_of{2, 1'729, 875'339'319};
+}
+```
+
+<Note>
+`one_of` is a type, not a function. It uses CTAD for construction.
+</Note>
+
+## Structured bindings
+
+Include [`tuple_destructure.hpp`](/api/tuple-algorithms) to enable structured bindings with `stdx::tuple`:
+
+```cpp
+#include <stdx/tuple_destructure.hpp>
+
+auto t = stdx::tuple{1, 2};
+auto& [x, y] = t;
+```
+
+`tie` is not implemented. This header works for both `stdx::tuple` and `stdx::indexed_tuple`.
+
+## API summary
+
+| Name | Kind | Description |
+|---|---|---|
+| `stdx::tuple<Ts...>` | class template | Core tuple type |
+| `stdx::indexed_tuple<IL, Ts...>` | class template | Tuple with type-based index functions |
+| `stdx::one_of<Ts...>` | class template | Test membership in a value set |
+| `stdx::tuple_size_v<T>` | variable template | Number of elements in a tuple |
+| `stdx::tuple_element_t<I, T>` | type alias | Type of the `I`-th element |
+| `stdx::make_tuple(args...)` | function template | Construct a decayed tuple |
+| `stdx::make_indexed_tuple<Fs...>(args...)` | variable template (callable) | Construct an indexed tuple |
+| `stdx::forward_as_tuple(args...)` | function template | Construct a tuple of forwarded references |
+| `stdx::apply_indices<Fs...>(t)` | function template | Add index functions to an existing tuple |
+| `get<I>(t)` / `get<T>(t)` | function template | Element access by index or type (ADL) |
+| `t[index<N>]` / `t[N_idx]` | `operator[]` | Element access with `index_constant` |
+| `t.apply(f)` | member function | Unpack tuple into function call |
+| `t.fold_left(init, op)` | member function | Left-fold reduction |
+| `t.fold_right(init, op)` | member function | Right-fold reduction |
+| `t.join(op)` / `t.join(init, op)` | member function | Fold without explicit initial value |
+| `stdx::index<N>` | variable template | `index_constant<N>` value |
+| `N_idx` (UDL) | literal | `stdx::literals` UDL for `index<N>` |

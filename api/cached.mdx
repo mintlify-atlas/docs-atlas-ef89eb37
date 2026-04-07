@@ -1,0 +1,222 @@
+---
+title: "cached.hpp"
+description: "Lazily-evaluated, optionally-resettable cached values (cached<T>) and write-once latch values (latched<T>), plus call_by_need for demand-driven function application."
+---
+
+## `cached<T>` and `latched<T>`
+
+```cpp
+#include <stdx/cached.hpp>   // also pulls in latched.hpp
+#include <stdx/latched.hpp>  // standalone
+```
+
+Both `cached` and `latched` represent a value that is **computed on demand the
+first time it is accessed**, and held thereafter. The only difference is that
+`latched` is write-once — once the value is computed it can never be cleared —
+while `cached` adds `reset` and `refresh`.
+
+---
+
+### `stdx::latched`
+
+```cpp
+constexpr auto c = stdx::latched{[] { return expensive_computation(); }};
+```
+
+`latched` is constructed from a nullary callable. The callable is invoked the
+first time the value is needed and the result is stored in an internal
+`std::optional`.
+
+#### Checking and accessing the value
+
+```cpp
+// Check whether the value has been computed yet
+bool present = c.has_value();
+
+// Explicit bool conversion (does NOT force computation)
+if (c) { /* value is already present */ }
+
+// Access the value — computes it on first call
+auto value        = *c;
+auto value2       = c.value();
+auto member_value = c->member;
+```
+
+<Note>
+  All dereference operations (`*`, `->`, `value()`) trigger computation if the
+  value is not yet present. `has_value()` and `operator bool` do **not**.
+</Note>
+
+#### Getting the value type
+
+```cpp
+auto c = stdx::latched{[] { return some_computation(); }};
+using V = stdx::latched_value_t<decltype(c)>; // deduced value type
+// equivalent to typename decltype(c)::value_type
+```
+
+`latched_value_t<C>` strips cvref qualifiers from `C` before accessing
+`::value_type`, saving the need for `std::remove_cvref_t`.
+
+---
+
+### `stdx::cached`
+
+`cached` inherits from `latched` and adds two operations to re-trigger
+computation.
+
+```cpp
+constexpr auto c = stdx::cached{[] { return expensive_computation(); }};
+```
+
+All `latched` operations are available on `cached`. In addition:
+
+```cpp
+// Discard the cached value — next access recomputes
+c.reset();
+
+// Recompute immediately and cache the new result
+c.refresh();
+```
+
+```cpp
+auto c = stdx::cached{[] { return expensive_computation(); }};
+using V = stdx::cached_value_t<decltype(c)>; // same as latched_value_t
+```
+
+<Tip>
+  Use `latched` when the value should be computed at most once and never
+  invalidated. Use `cached` when the value may become stale and you need the
+  ability to recompute it.
+</Tip>
+
+---
+
+## `call_by_need`
+
+```cpp
+#include <stdx/call_by_need.hpp>
+```
+
+<Note>
+  `call_by_need` requires C++20.
+</Note>
+
+`stdx::call_by_need` takes a [tuple](/api/tuple) of functions and a tuple of
+arguments. It **automatically matches** each function to a contiguous slice of
+the argument tuple, calls it, and collects the non-`void` results. Unused
+arguments are forwarded through to the result tuple.
+
+### Basic usage
+
+```cpp
+// Strongly-typed argument tags for clarity
+template <auto> struct arg {};
+
+auto funcs = stdx::tuple{[](arg<0>) { return 17; },
+                         [](arg<1>) { return 42; }};
+auto args  = stdx::tuple{arg<0>{}, arg<1>{}};
+
+auto r = stdx::call_by_need(funcs, args); // stdx::tuple{17, 42}
+```
+
+### Shared and reused arguments
+
+Multiple functions may consume the same argument:
+
+```cpp
+auto funcs = stdx::tuple{[](arg<0>) { return 17; },
+                         [](arg<0>) { return 42; }};
+auto args  = stdx::tuple{arg<0>{}};
+
+auto r = stdx::call_by_need(funcs, args); // stdx::tuple{17, 42}
+```
+
+### Unused arguments pass through
+
+```cpp
+auto funcs = stdx::tuple{[](arg<0>) { return 17; }};
+auto args  = stdx::tuple{arg<0>{}, arg<1>{}};
+
+// arg<1>{} is unused → forwarded into the result
+auto r = stdx::call_by_need(funcs, args); // stdx::tuple{17, arg<1>{}}
+```
+
+### Argument order is flexible
+
+Functions and arguments do not need to be in the same order:
+
+```cpp
+auto funcs = stdx::tuple{[](arg<0>) { return 17; },
+                         [](arg<1>) { return 42; }};
+auto args  = stdx::tuple{arg<2>{}, arg<1>{}, arg<0>{}};
+
+auto r = stdx::call_by_need(funcs, args); // stdx::tuple{17, 42, arg<2>{}}
+```
+
+### Multi-argument functions
+
+Functions taking multiple arguments require those arguments to be contiguous in
+the argument tuple, but contiguous slices may overlap:
+
+```cpp
+auto funcs = stdx::tuple{[](arg<0>, arg<1>) { return 17; },
+                         [](arg<1>, arg<2>) { return 42; }};
+auto args  = stdx::tuple{arg<0>{}, arg<1>{}, arg<2>{}};
+
+auto r = stdx::call_by_need(funcs, args); // stdx::tuple{17, 42}
+```
+
+### `void`-returning functions
+
+`void` results are silently filtered out of the result tuple:
+
+```cpp
+auto funcs = stdx::tuple{[](arg<0>) { /* void */ },
+                         [](arg<1>) { return 42; }};
+auto args  = stdx::tuple{arg<0>{}, arg<1>{}};
+
+auto r = stdx::call_by_need(funcs, args); // stdx::tuple{42}
+```
+
+### Default arguments
+
+If a function has default arguments that can be satisfied from the argument
+tuple, they will be:
+
+```cpp
+auto funcs = stdx::tuple{[](arg<0>, int i = 17) { return i; }};
+
+auto r1 = stdx::call_by_need(funcs, stdx::tuple{arg<0>{}});      // tuple{17}
+auto r2 = stdx::call_by_need(funcs, stdx::tuple{arg<0>{}, 18});  // tuple{18}
+```
+
+### Compile-time error on unresolvable calls
+
+If no contiguous slice of the argument tuple produces a valid call for a given
+function, it is a compile-time error:
+
+```cpp
+auto funcs = stdx::tuple{[](int) {}};
+auto r = stdx::call_by_need(funcs, stdx::tuple{}); // error!
+// static_assert: call_by_need could not find calls for all the given functions
+```
+
+<Warning>
+  `call_by_need` uses standard C++ implicit conversion rules when matching
+  arguments to parameters. A function accepting `char` may be called with an
+  `int` argument if `char` is a valid conversion target for that `int`. Keep
+  argument types as specific as possible to avoid surprising matches.
+</Warning>
+
+### Algorithm summary
+
+For each function in order:
+1. Try calling it with arguments `[0..N-1]`. If that fails, try `[0..N-2]`, and so on.
+2. If all prefix slices fail, try starting from index 1, then 2, etc.
+3. Non-`void` results form the result tuple (in function order).
+4. Unused arguments are appended to the result tuple in their original order.
+
+<Note>
+  All elements of the result tuple must be movable.
+</Note>

@@ -1,0 +1,195 @@
+---
+title: 'cx_set'
+description: 'An unordered set with compile-time capacity and constexpr support — set operations over a fixed-size storage array.'
+---
+
+`stdx::cx_set<Key, N>` implements a constexpr-capable set with a compile-time
+capacity. The set is **unordered** — insertion order is not preserved and lookup
+is linear. It is suitable for compile-time programming and small sets in
+resource-constrained environments.
+
+```cpp
+#include <stdx/cx_set.hpp>
+```
+
+## Template signature
+
+```cpp
+template <typename Key, std::size_t N>
+class stdx::cx_set;
+```
+
+| Parameter | Description |
+|-----------|-------------|
+| `Key`     | Key type. Must support `operator==`. |
+| `N`       | Compile-time capacity (maximum number of elements). |
+
+## Constructors
+
+```cpp
+// Default — empty set
+constexpr cx_set();
+
+// From values (up to N elements, each convertible to Key)
+template <typename... Ts>
+constexpr explicit cx_set(Ts const&... ts);
+```
+
+## CTAD
+
+Class Template Argument Deduction deduces the capacity from the number of
+constructor arguments:
+
+```cpp
+auto s = stdx::cx_set{1, 2, 3};
+// s is cx_set<int, 3>
+```
+
+## Member types
+
+| Type | Definition |
+|------|-----------|
+| `key_type` | `Key` |
+| `value_type` | `Key` |
+| `size_type` | `std::size_t` |
+| `reference` | `Key&` |
+| `const_reference` | `Key const&` |
+| `iterator` | `Key*` |
+| `const_iterator` | `Key const*` |
+
+## Capacity and size
+
+```cpp
+[[nodiscard]] constexpr auto size()  const -> std::size_t;
+[[nodiscard]] constexpr auto empty() const -> bool;
+constexpr static std::integral_constant<std::size_t, N> capacity{};
+```
+
+<Note>
+`capacity` is always `constexpr`, even when the set is a non-constexpr
+function parameter.
+</Note>
+
+## Lookup
+
+```cpp
+[[nodiscard]] constexpr auto contains(Key const& key) const -> bool;
+```
+
+Returns `true` if `key` is in the set. Linear time.
+
+```cpp
+auto s = stdx::cx_set{1, 2, 3};
+bool has_two = s.contains(2); // true
+bool has_ten = s.contains(10); // false
+```
+
+## Modifiers
+
+### `insert`
+
+```cpp
+constexpr auto insert(Key const& key) -> bool;
+constexpr auto insert(Key&&      key) -> bool;
+```
+
+Inserts `key` if it is not already present. Returns `true` if the element was
+inserted, `false` if it already existed.
+
+```cpp
+auto s = stdx::cx_set<int, 5>{};
+bool inserted1 = s.insert(42); // true — new element
+bool inserted2 = s.insert(42); // false — already present
+```
+
+### `erase`
+
+```cpp
+constexpr auto erase(Key const& key) -> std::size_t;
+```
+
+Removes `key` from the set. Returns 1 if an element was removed, 0 otherwise.
+
+<Note>
+Erase swaps the removed element with the last element to maintain a compact
+storage layout. Iteration order may change after an erase.
+</Note>
+
+### `merge`
+
+```cpp
+template <typename Set>
+constexpr auto merge(Set s) -> void;
+```
+
+Inserts all elements from `s` into this set, skipping any that already exist.
+
+<Warning>
+The destination set must have enough capacity to hold all new elements from the
+source set. Exceeding capacity is undefined behaviour.
+</Warning>
+
+```cpp
+auto s = stdx::cx_set<int, 10>{1, 2, 3};
+s.merge(stdx::cx_set{4, 5, 6});
+// s now contains {1, 2, 3, 4, 5, 6}
+```
+
+### `pop_back`
+
+```cpp
+[[nodiscard]] constexpr auto pop_back() -> Key;
+```
+
+Removes and returns an arbitrary element (the last in storage order). Useful for
+consuming a set element-by-element when order doesn't matter.
+
+### `clear`
+
+```cpp
+constexpr auto clear() -> void;
+```
+
+Removes all elements. Capacity is unchanged.
+
+## Iterators
+
+```cpp
+[[nodiscard]] constexpr auto begin()    -> iterator;
+[[nodiscard]] constexpr auto begin()  const -> const_iterator;
+[[nodiscard]] constexpr auto cbegin() const -> const_iterator;
+
+[[nodiscard]] constexpr auto end()    -> iterator;
+[[nodiscard]] constexpr auto end()  const -> const_iterator;
+[[nodiscard]] constexpr auto cend() const -> const_iterator;
+```
+
+Range-for loops are supported:
+
+```cpp
+auto s = stdx::cx_set{10, 20, 30};
+for (auto const& k : s) { /* ... */ }
+```
+
+## Complete example
+
+```cpp
+#include <stdx/cx_set.hpp>
+
+constexpr auto deduplicate() {
+    stdx::cx_set<int, 8> seen;
+    for (int x : {1, 2, 1, 3, 2, 4}) {
+        seen.insert(x);
+    }
+    return seen; // {1, 2, 3, 4}
+}
+
+static_assert(deduplicate().size() == 4);
+static_assert(deduplicate().contains(3));
+```
+
+## Related
+
+- [cx_map](/api/cx-map)
+- [cx_vector](/api/cx-vector)
+- [Containers guide](/guides/containers)

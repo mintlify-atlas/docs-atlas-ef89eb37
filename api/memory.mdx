@@ -1,0 +1,54 @@
+---
+title: 'memory'
+description: 'Memory utility polyfill: to_address from C++20, available in C++17.'
+---
+
+`#include <stdx/memory.hpp>`
+
+Provides a single utility backported from C++20:
+
+- [`std::to_address`](https://en.cppreference.com/w/cpp/memory/to_address)
+
+---
+
+## `to_address`
+
+Obtains the raw pointer from a pointer-like object (a fancy pointer) without
+constructing a temporary object. Unlike `std::addressof(*p)`, `to_address`
+works on pointers that may not be dereferenceable (e.g. one-past-the-end
+iterators).
+
+```cpp
+template <typename T>
+constexpr auto to_address(T* p) noexcept -> T*;
+
+template <typename Ptr>
+constexpr auto to_address(Ptr const& p) noexcept
+    -> typename std::pointer_traits<Ptr>::element_type*;
+```
+
+**Example**
+
+```cpp
+#include <stdx/memory.hpp>
+#include <memory>
+#include <cassert>
+
+int main() {
+    // Works with raw pointers
+    int x{42};
+    int* raw = &x;
+    assert(stdx::to_address(raw) == raw);
+
+    // Works with smart pointers
+    auto up = std::make_unique<int>(7);
+    int* p = stdx::to_address(up);
+    assert(*p == 7);
+}
+```
+
+<Note>
+  `stdx::to_address` is available in C++17 whereas `std::to_address` requires
+  C++20. On C++20 and later builds, `stdx::to_address` delegates to the
+  standard implementation.
+</Note>

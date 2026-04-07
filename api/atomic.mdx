@@ -1,0 +1,91 @@
+---
+title: 'atomic'
+description: "stdx::atomic — a customizable atomic type built on Intel's baremetal concurrency library, with platform-specific alignment and access overrides."
+---
+
+`#include <stdx/atomic.hpp>`
+
+Provides `stdx::atomic<T>`, an implementation of
+[`std::atomic`](https://en.cppreference.com/w/cpp/atomic/atomic) tailored for
+embedded and bare-metal targets. It is built on top of Intel's
+[cpp-baremetal-concurrency](https://github.com/intel/cpp-baremetal-concurrency)
+library, which allows the atomic primitive operations to be customised per
+platform.
+
+## Interface
+
+`stdx::atomic<T>` mirrors the `std::atomic` interface for the operations it
+supports. The following `std::atomic` features are **not** implemented:
+
+| Feature | Reason |
+|---|---|
+| `is_lock_free` / `is_always_lock_free` | Not applicable on bare-metal targets |
+| `compare_exchange_weak` / `compare_exchange_strong` | Not implemented |
+| `wait` | Not implemented |
+| `notify_one` / `notify_all` | Not implemented |
+| `fetch_max` / `fetch_min` | Not implemented |
+
+All standard operations (`load`, `store`, `exchange`, `fetch_add`,
+`fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor`) are available.
+
+---
+
+## Alignment customisation
+
+On some platforms atomic accesses must meet stricter alignment requirements
+than the natural alignment of the value type. You can override alignment by
+specialising `::atomic::alignment_of` in a configuration header.
+
+**Example — force 32-bit alignment for `bool`**
+
+```cpp
+// atomic_cfg.hpp
+#include <cstdint>
+
+template <>
+constexpr inline auto ::atomic::alignment_of<bool> = alignof(std::uint32_t);
+```
+
+Pass the header path at compile time:
+
+```sh
+-DATOMIC_CFG="<path>/atomic_cfg.hpp"
+```
+
+After applying the configuration:
+
+```cpp
+#include <stdx/atomic.hpp>
+#include <cstdint>
+
+static_assert(alignof(stdx::atomic<bool>) == alignof(std::uint32_t));
+```
+
+---
+
+## Access customisation
+
+On single-core microcontrollers, disabling and re-enabling interrupts around a
+read/write is often cheaper than a lock-free atomic sequence. Using the
+[baremetal concurrency library](https://github.com/intel/cpp-baremetal-concurrency)
+you can override how `load`, `store`, `exchange`, and `fetch_<op>` are
+implemented for a given platform, ensuring optimal codegen for your target.
+
+**Example — basic usage**
+
+```cpp
+#include <stdx/atomic.hpp>
+
+stdx::atomic<int> counter{0};
+
+// From an ISR or concurrent context:
+counter.fetch_add(1, std::memory_order_relaxed);
+
+// Read the current value:
+int val = counter.load(std::memory_order_acquire);
+```
+
+<Note>
+  `stdx::atomic` is designed for bare-metal and embedded contexts. For
+  general-purpose use on hosted platforms, `std::atomic` is the standard choice.
+</Note>

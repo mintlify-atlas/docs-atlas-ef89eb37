@@ -1,0 +1,269 @@
+---
+title: 'intrusive_list'
+description: 'Zero-allocation intrusive linked lists — intrusive_list (doubly linked) and intrusive_forward_list (singly linked) — for compile-time and static-object use.'
+---
+
+`stdx` provides two intrusive linked list types. Because nodes are embedded in
+the objects they represent (rather than allocated separately), these lists never
+allocate heap memory and are safe to use in constexpr contexts and with static
+storage objects.
+
+```cpp
+#include <stdx/intrusive_list.hpp>          // doubly linked
+#include <stdx/intrusive_forward_list.hpp>  // singly linked
+```
+
+---
+
+## `intrusive_list` (doubly linked)
+
+### Template signature
+
+```cpp
+template <typename NodeType,
+          template <typename> typename Policy = stdx::node_policy::checked>
+class stdx::intrusive_list;
+```
+
+| Parameter  | Description |
+|------------|-------------|
+| `NodeType` | The node type. Must have `prev` and `next` pointers of type `NodeType*`. |
+| `Policy`   | Node validity policy. Defaults to `stdx::node_policy::checked`. |
+
+### Node requirements
+
+A node type must have `prev` and `next` raw pointers of the correct type:
+
+```cpp
+struct MyNode {
+    MyNode* prev{};
+    MyNode* next{};
+    // ... your data ...
+};
+```
+
+<Note>
+After C++20, the `prev`/`next` requirement is enforced via concept constraints.
+`intrusive_list` can be instantiated with an **incomplete** type; the type must
+be complete at the point of use (e.g., push/pop calls).
+</Note>
+
+### Node validity policies
+
+| Policy | Behaviour |
+|--------|-----------|
+| `stdx::node_policy::checked` (default) | Nodes pushed must have `prev == nullptr` and `next == nullptr`. On pop/remove, `prev` and `next` are reset to `nullptr`. |
+| `stdx::node_policy::unchecked` | No checking. Faster but less safe. |
+
+<Warning>
+With `node_policy::checked`, `clear()` is **linear time** because it must reset
+`prev`/`next` on each node. With `node_policy::unchecked`, `clear()` is O(1).
+</Warning>
+
+Violating a validity check (e.g., pushing a node whose pointers are non-null)
+results in a [panic](/api/panic).
+
+### Member types
+
+| Type | Definition |
+|------|-----------|
+| `value_type` | `NodeType` |
+| `pointer` | `NodeType*` |
+| `reference` | `NodeType&` |
+| `iterator` | Forward iterator over `NodeType` |
+| `const_iterator` | Forward const iterator |
+
+### Operations
+
+#### Inspection
+
+```cpp
+[[nodiscard]] constexpr auto empty() const -> bool;
+constexpr auto front() const -> NodeType&;
+constexpr auto back()  const -> NodeType&;
+```
+
+#### Insertion
+
+```cpp
+constexpr auto push_front(NodeType* n) -> void;
+constexpr auto push_back (NodeType* n) -> void;
+constexpr auto insert    (iterator it, NodeType* n) -> void;
+```
+
+`insert` inserts `n` before the element at `it`. If `it == end()`, `n` is
+appended at the back. Insertion is **O(1)** regardless of list size.
+
+#### Removal
+
+```cpp
+constexpr auto pop_front() -> NodeType*;
+constexpr auto pop_back()  -> NodeType*;
+constexpr auto remove(NodeType* n) -> void;
+constexpr auto clear() -> void;
+```
+
+`remove` removes `n` from anywhere in the list in **O(1)** time (doubly linked
+pointers allow unlinking without traversal).
+
+#### Iteration
+
+```cpp
+constexpr auto begin()    -> iterator;
+constexpr auto begin()  const -> const_iterator;
+constexpr auto cbegin() const -> const_iterator;
+constexpr auto end()    -> iterator;
+constexpr auto end()  const -> const_iterator;
+constexpr auto cend() const -> const_iterator;
+```
+
+Iteration is forward-only.
+
+### `intrusive_list` example
+
+```cpp
+#include <stdx/intrusive_list.hpp>
+#include <algorithm>
+
+struct Task {
+    Task* prev{};
+    Task* next{};
+    int priority{};
+};
+
+stdx::intrusive_list<Task> list;
+
+Task t1{.priority = 1};
+Task t2{.priority = 2};
+Task t3{.priority = 3};
+
+list.push_back(&t1);
+list.push_back(&t2);
+
+// Insert t3 before t2 (middle of the list)
+auto it = std::find_if(list.begin(), list.end(),
+    [](Task const& t) { return t.priority == 2; });
+list.insert(it, &t3); // O(1)
+
+// List order: t1 -> t3 -> t2
+list.remove(&t3);     // O(1)
+
+Task* front = list.pop_front(); // &t1
+Task* back  = list.pop_back();  // &t2
+
+list.clear();
+bool is_empty = list.empty(); // true
+```
+
+---
+
+## `intrusive_forward_list` (singly linked)
+
+### Template signature
+
+```cpp
+template <typename NodeType,
+          template <typename> typename Policy = stdx::node_policy::checked>
+class stdx::intrusive_forward_list;
+```
+
+| Parameter  | Description |
+|------------|-------------|
+| `NodeType` | The node type. Must have a `next` pointer of type `NodeType*`. |
+| `Policy`   | Node validity policy. Defaults to `stdx::node_policy::checked`. |
+
+### Node requirements
+
+A node type needs only a `next` pointer:
+
+```cpp
+struct MyNode {
+    MyNode* next{};
+    // ... your data ...
+};
+```
+
+Like `intrusive_list`, it can be instantiated with an incomplete type.
+
+### Differences from `intrusive_list`
+
+| Feature | `intrusive_list` | `intrusive_forward_list` |
+|---------|-----------------|--------------------------|
+| Link direction | Doubly linked | Singly linked |
+| `push_front` | Yes | Yes |
+| `push_back` | Yes | Yes |
+| `pop_front` | Yes | Yes |
+| `pop_back` | No | No |
+| Middle insert | Yes (O(1)) | No |
+| `remove` | Yes (O(1)) | No |
+| Node `prev` pointer | Required | Not required |
+
+<Note>
+`intrusive_forward_list` does not provide `pop_back`, `insert`, or `remove`
+because singly-linked traversal cannot efficiently reach the predecessor of a
+node. Use `intrusive_list` when you need those operations.
+</Note>
+
+### Operations
+
+```cpp
+// Inspection
+[[nodiscard]] constexpr auto empty() const -> bool;
+constexpr auto front() const -> NodeType&;
+constexpr auto back()  const -> NodeType&;
+
+// Insertion
+constexpr auto push_front(NodeType* n) -> void;
+constexpr auto push_back (NodeType* n) -> void;
+
+// Removal
+constexpr auto pop_front() -> NodeType*;
+constexpr auto clear() -> void;
+
+// Iteration (forward only)
+constexpr auto begin()    -> iterator;
+constexpr auto begin()  const -> const_iterator;
+constexpr auto cbegin() const -> const_iterator;
+constexpr auto end()    -> iterator;
+constexpr auto end()  const -> const_iterator;
+constexpr auto cend() const -> const_iterator;
+```
+
+### `intrusive_forward_list` example
+
+```cpp
+#include <stdx/intrusive_forward_list.hpp>
+
+struct Event {
+    Event* next{};
+    int id{};
+};
+
+stdx::intrusive_forward_list<Event> queue;
+
+Event e1{.id = 1};
+Event e2{.id = 2};
+Event e3{.id = 3};
+
+queue.push_back(&e1);
+queue.push_back(&e2);
+queue.push_back(&e3);
+
+while (!queue.empty()) {
+    Event* e = queue.pop_front();
+    // process e
+}
+```
+
+## Using `node_policy::unchecked`
+
+```cpp
+// Faster — no pointer validation or clearing on pop
+stdx::intrusive_list<MyNode, stdx::node_policy::unchecked> fast_list;
+stdx::intrusive_forward_list<MyNode, stdx::node_policy::unchecked> fast_fwd;
+```
+
+## Related
+
+- [panic](/api/panic) — Invoked on node policy violations
+- [Containers guide](/guides/containers)

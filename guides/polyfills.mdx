@@ -1,0 +1,233 @@
+---
+title: 'Polyfills'
+description: 'Use stdx to write modern C++ with a consistent interface across C++17, C++20, and C++23.'
+---
+
+A recurring challenge in C++ projects is managing the version gap: using a modern API when compiling with a recent standard, but falling back to something older otherwise. This leads to `#ifdef` thickets that obscure intent and make code harder to read.
+
+stdx addresses this by providing polyfills — implementations of newer standard APIs that work with older compiler modes — so you write code once against a common interface.
+
+## `stdx::optional`
+
+`std::optional<T>` stores a `bool` flag alongside the value to track whether the optional is engaged. For small types this doubles the storage:
+
+```cpp
+enum struct S1 : std::uint8_t { /* ... */ };
+static_assert(sizeof(S1) == 1);
+static_assert(sizeof(std::optional<S1>) == 2); // bool flag doubles the size
+
+enum struct S2 : std::uint16_t { /* ... */ };
+static_assert(sizeof(S2) == 2);
+static_assert(sizeof(std::optional<S2>) == 4);
+```
+
+`stdx::optional` solves this with **tombstone traits**: a user-supplied sentinel value that represents "no value", eliminating the extra `bool` entirely.
+
+```cpp
+enum struct S : std::uint8_t { /* ... valid values ... */ };
+
+template <> struct stdx::tombstone_traits<S> {
+    // 0xff is not a valid enum value
+    constexpr auto operator()() const {
+        return static_cast<S>(std::uint8_t{0xffu});
+    }
+};
+
+static_assert(sizeof(S) == 1);
+static_assert(sizeof(stdx::optional<S>) == 1); // no extra bool!
+```
+
+The operator()-based interface (rather than a static value) handles move-only and non-movable types correctly.
+
+### Inline tombstone values
+
+For integral and enumeration types, you can supply the tombstone inline instead of specializing the trait:
+
+```cpp
+auto o = stdx::optional<int, stdx::tombstone_value<-1>>{};
+```
+
+<Warning>
+Do not specialize `tombstone_traits` for built-in integral types — it risks ODR violations if the specialization is seen in multiple translation units. Use `tombstone_value` inline instead.
+</Warning>
+
+<Note>
+The default `tombstone_traits` for floating-point types uses `+infinity` as the tombstone. NaN is not used because NaN never compares equal to anything, including itself.
+</Note>
+
+### C++23 monadic operations in C++17
+
+`stdx::optional` backports the C++23 monadic operations (`transform`, `and_then`, `or_else`) to C++17:
+
+```cpp
+auto opt = stdx::optional<S>{42};
+
+// transform: apply a function if engaged
+auto doubled = opt.transform([](S x) { return S{x.value * 2}; });
+
+// and_then: chain operations that return optional
+auto chained = opt.and_then([](S x) -> stdx::optional<S> {
+    if (x.value > 0) return S{x.value - 1};
+    return {};
+});
+```
+
+### Multi-optional `transform`
+
+A free-function `transform` accepts multiple optional arguments and returns a result only if all are engaged:
+
+```cpp
+auto opt1 = stdx::optional<S>{17};
+auto opt2 = stdx::optional<S>{42};
+
+auto opt_sum = transform(
+    [](S const& x, S const& y) { return S{x.value + y.value}; },
+    opt1, opt2);
+// opt_sum is stdx::optional<S>{59} if both are engaged, otherwise disengaged
+```
+
+When the contained type supports the tuple protocol, `transform` (and `and_then`) will unpack it automatically:
+
+```cpp
+auto opt = stdx::optional{std::tuple{S{42}, S{17}}};
+auto sum = transform(
+    [](S const& x, S const& y) { return S{x.value + y.value}; },
+    opt);
+// result is stdx::optional{S{59}}
+```
+
+<Note>
+Like `std::optional`, `stdx::optional` works with `std::nullopt` and `std::in_place`. stdx does not redefine these.
+</Note>
+
+See the [optional API reference](/api/optional) for the full interface.
+
+## `stdx::span`
+
+`stdx::span` is a C++20 polyfill of `std::span`, providing a non-owning view over a contiguous sequence of objects. It is available on C++17:
+
+```cpp
+#include <stdx/span.hpp>
+
+void process(stdx::span<int> data) {
+    for (int& x : data) x *= 2;
+}
+
+int arr[] = {1, 2, 3, 4};
+process(arr); // works in C++17
+```
+
+See the [span API reference](/api/span) for details.
+
+## Algorithm improvements
+
+### Variadic `for_each`
+
+`stdx::for_each` extends `std::for_each` to iterate over multiple ranges in lockstep:
+
+```cpp
+#include <stdx/algorithm.hpp>
+
+std::vector<int> a{1, 2, 3};
+std::vector<int> b{10, 20, 30};
+
+// call op(a[i], b[i]) for each i
+stdx::for_each(a.begin(), a.end(),
+               [](int x, int y) { /* x from a, y from b */ },
+               b.begin());
+```
+
+The return value is a tuple of the operation and the extra iterators advanced to their final positions.
+
+### Variadic `transform`
+
+`stdx::transform` similarly accepts multiple input ranges, making it behave like `std::ranges::views::zip_transform`:
+
+```cpp
+std::vector<int> a{1, 2, 3};
+std::vector<int> b{10, 20, 30};
+std::vector<int> out(3);
+
+// out[i] = a[i] + b[i]
+stdx::transform(a.begin(), a.end(), out.begin(),
+                [](int x, int y) { return x + y; },
+                b.begin());
+```
+
+<Note>
+`stdx::for_each` and `stdx::transform` are `constexpr` in C++20 and later (they rely on `std::invoke`).
+</Note>
+
+See the [algorithm API reference](/api/algorithm) for the full interface including `for_each_n`, `for_each_butlast`, and `initial_medial_final`.
+
+## Functional: `bind_front` and `bind_back`
+
+`stdx::bind_front` and `stdx::bind_back` polyfill the C++20/C++26 standard functions, and additionally support a non-type template parameter for the bound function (from C++26's [P2714](https://wg21.link/P2714)):
+
+```cpp
+#include <stdx/functional.hpp>
+
+auto add = [](int a, int b) { return a + b; };
+
+// bind_front: fix leading arguments
+auto add5 = stdx::bind_front(add, 5);
+add5(3); // returns 8
+
+// bind_back: fix trailing arguments
+auto add_to_10 = stdx::bind_back(add, 10);
+add_to_10(3); // returns 13
+```
+
+The NTTP form works with function pointers in C++17 and with lambdas in C++20:
+
+```cpp
+// function pointer as NTTP (C++17)
+auto f = stdx::bind_front<&some_function>(arg1);
+```
+
+See the [functional API reference](/api/functional) for details.
+
+## Type traits polyfills
+
+`stdx::type_traits` provides backports of type traits from C++20 and C++23:
+
+| Trait | Standard version | Notes |
+|---|---|---|
+| `stdx::remove_cvref_t<T>` | C++20 | Removes cv-qualifiers and reference |
+| `stdx::to_underlying(e)` | C++23 | Converts scoped enum to underlying type |
+| `stdx::is_scoped_enum_v<T>` | C++23 | True for scoped (`enum struct`/`enum class`) enums |
+| `stdx::is_constant_evaluated()` | C++20 | True when in a constant-evaluated context |
+| `stdx::type_identity<T>` | C++20 | Identity metafunction |
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+enum struct Color { Red, Green, Blue };
+
+// C++23 to_underlying — works in C++17 with stdx
+auto raw = stdx::to_underlying(Color::Green); // == 1
+
+// C++23 is_scoped_enum_v — works in C++17
+static_assert(stdx::is_scoped_enum_v<Color>);
+static_assert(!stdx::is_scoped_enum_v<int>);
+
+// C++20 remove_cvref_t — works in C++17
+static_assert(std::is_same_v<stdx::remove_cvref_t<int const&>, int>);
+```
+
+<Tip>
+Use `stdx::always_false_v<T>` when you need a type-dependent `static_assert` in a `constexpr if` branch — before C++23, a plain `static_assert(false)` is ill-formed even if the branch is never taken:
+
+```cpp
+template <typename T>
+auto f(T) {
+    if constexpr (std::is_integral_v<T>) {
+        // ...
+    } else {
+        static_assert(stdx::always_false_v<T>, "f() requires an integral type");
+    }
+}
+```
+</Tip>
+
+See the [type-traits API reference](/api/type-traits) for the complete list.

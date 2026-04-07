@@ -1,0 +1,219 @@
+---
+title: 'cx_vector'
+description: 'A contiguous sequence container with compile-time capacity and runtime size — the std::vector interface applied to a std::array.'
+---
+
+`stdx::cx_vector<T, N>` is a contiguous data structure with a compile-time capacity
+and a variable (but bounded) runtime size. It provides the familiar `std::vector`
+interface over a fixed-size `std::array`, making it safe for embedded and
+compile-time use.
+
+```cpp
+#include <stdx/cx_vector.hpp>
+```
+
+## Template signature
+
+```cpp
+template <typename T, std::size_t N>
+class stdx::cx_vector;
+```
+
+| Parameter | Description |
+|-----------|-------------|
+| `T`       | Element type. |
+| `N`       | Compile-time capacity (maximum number of elements). |
+
+## Constructors
+
+```cpp
+// Default — empty vector
+constexpr cx_vector();
+
+// From values (up to N elements, each convertible to T)
+template <typename... Ts>
+constexpr explicit cx_vector(Ts const&... ts);
+```
+
+## CTAD
+
+Class Template Argument Deduction is supported. The capacity is deduced from the
+number of constructor arguments:
+
+```cpp
+auto v = stdx::cx_vector{1, 2, 3};
+// v is cx_vector<int, 3>, size == 3, capacity == 3
+```
+
+## Member types
+
+| Type | Definition |
+|------|-----------|
+| `value_type` | `T` |
+| `size_type` | `std::size_t` |
+| `difference_type` | `std::ptrdiff_t` |
+| `reference` | `T&` |
+| `const_reference` | `T const&` |
+| `pointer` | `T*` |
+| `const_pointer` | `T const*` |
+| `iterator` | `T*` |
+| `const_iterator` | `T const*` |
+| `reverse_iterator` | `std::reverse_iterator<iterator>` |
+| `const_reverse_iterator` | `std::reverse_iterator<const_iterator>` |
+
+## Capacity and size
+
+```cpp
+[[nodiscard]] constexpr auto size()     const -> std::size_t;
+[[nodiscard]] constexpr auto empty()    const -> bool;
+[[nodiscard]] constexpr auto full()     const -> bool;
+constexpr static std::integral_constant<std::size_t, N> capacity{};
+```
+
+<Note>
+`capacity` is always `constexpr`, even when the vector is a non-constexpr
+function parameter.
+
+```cpp
+template <typename T, std::size_t N>
+void f(stdx::cx_vector<T, N> v) {
+    constexpr auto cap = v.capacity(); // always constexpr
+    std::size_t    sz  = v.size();     // runtime
+}
+```
+</Note>
+
+## Element access
+
+```cpp
+[[nodiscard]] constexpr auto operator[](std::size_t index)       -> T&;
+[[nodiscard]] constexpr auto operator[](std::size_t index) const -> T const&;
+
+[[nodiscard]] constexpr auto front()       -> T&;
+[[nodiscard]] constexpr auto front() const -> T const&;
+
+[[nodiscard]] constexpr auto back()        -> T&;
+[[nodiscard]] constexpr auto back()  const -> T const&;
+```
+
+### Compile-time element access with `get`
+
+```cpp
+// Member form
+template <std::size_t Index>
+[[nodiscard]] constexpr auto get()       -> T&;
+template <std::size_t Index>
+[[nodiscard]] constexpr auto get() const -> T const&;
+
+// Free-function form (ADL)
+template <std::size_t I, typename T, std::size_t N>
+auto get(stdx::cx_vector<T, N>&       v) -> T&;
+template <std::size_t I, typename T, std::size_t N>
+auto get(stdx::cx_vector<T, N> const& v) -> T const&;
+```
+
+```cpp
+auto v = stdx::cx_vector{10, 20, 30};
+T& first = get<0>(v); // compile-time index
+```
+
+## Modifiers
+
+```cpp
+// Append an element; returns a reference to the inserted element
+constexpr auto push_back(T const& value) -> T&;
+constexpr auto push_back(T&&      value) -> T&;
+
+// Remove and return the last element
+[[nodiscard]] constexpr auto pop_back() -> T;
+
+// Clear all elements (size becomes 0; capacity unchanged)
+constexpr auto clear() -> void;
+```
+
+<Warning>
+`push_back` does **not** check for overflow. Pushing beyond capacity is
+undefined behaviour. Check `full()` before pushing if overflow is possible.
+</Warning>
+
+### `resize_and_overwrite`
+
+```cpp
+template <typename F>
+constexpr auto resize_and_overwrite(stdx::cx_vector<T, N>& v, F&& f) -> void;
+```
+
+Efficient bulk-initialization: calls `f(data, capacity)` where `data` is a
+pointer to the raw storage and `capacity` is `N`. The function must return the
+new size (≤ `N`).
+
+```cpp
+stdx::cx_vector<int, 5> v;
+stdx::resize_and_overwrite(v, [](int* data, std::size_t cap) -> std::size_t {
+    for (std::size_t i = 0; i < cap; ++i) {
+        data[i] = static_cast<int>(i * 2);
+    }
+    return cap; // fill all slots
+});
+// v == {0, 2, 4, 6, 8}
+```
+
+## Iterators
+
+```cpp
+[[nodiscard]] constexpr auto begin()    -> iterator;
+[[nodiscard]] constexpr auto begin()  const -> const_iterator;
+[[nodiscard]] constexpr auto cbegin() const -> const_iterator;
+
+[[nodiscard]] constexpr auto end()    -> iterator;
+[[nodiscard]] constexpr auto end()  const -> const_iterator;
+[[nodiscard]] constexpr auto cend() const -> const_iterator;
+
+[[nodiscard]] constexpr auto rbegin()   -> reverse_iterator;
+[[nodiscard]] constexpr auto rbegin() const -> const_reverse_iterator;
+[[nodiscard]] constexpr auto crbegin()const -> const_reverse_iterator;
+
+[[nodiscard]] constexpr auto rend()   -> reverse_iterator;
+[[nodiscard]] constexpr auto rend() const -> const_reverse_iterator;
+[[nodiscard]] constexpr auto crend()const -> const_reverse_iterator;
+```
+
+Range-for loops work as expected:
+
+```cpp
+auto v = stdx::cx_vector{1, 2, 3};
+for (auto& x : v) { /* ... */ }
+```
+
+## Comparison
+
+```cpp
+[[nodiscard]] friend constexpr auto operator==(cx_vector const& lhs,
+                                               cx_vector const& rhs) -> bool;
+```
+
+Two vectors compare equal when they have the same size and all elements are equal.
+
+## Complete example
+
+```cpp
+#include <stdx/cx_vector.hpp>
+
+constexpr auto make_evens() {
+    stdx::cx_vector<int, 10> v;
+    for (int i = 0; i < 10; i += 2) {
+        v.push_back(i);
+    }
+    return v; // {0, 2, 4, 6, 8}, size=5
+}
+
+static_assert(make_evens().size() == 5);
+static_assert(make_evens()[2] == 4);
+```
+
+## Related
+
+- [cx_set](/api/cx-set)
+- [cx_map](/api/cx-map)
+- [cx_queue](/api/cx-queue)
+- [Containers guide](/guides/containers)

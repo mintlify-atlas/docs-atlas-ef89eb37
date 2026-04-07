@@ -1,0 +1,270 @@
+---
+title: 'bit'
+description: 'Bit-manipulation polyfills: bit_destructure, bit_mask, bit_pack, bit_size, bit_unpack, smallest_uint, to_be/from_be/to_le/from_le — all constexpr in C++17.'
+---
+
+`#include <stdx/bit.hpp>`
+
+Mirrors [`<bit>`](https://en.cppreference.com/w/cpp/header/bit) from C++20 but
+makes everything `constexpr` in C++17. Most functions are implemented using
+compiler intrinsics.
+
+---
+
+## `bit_destructure`
+
+Unpacks an unsigned integral value into multiple smaller values at arbitrary
+bit boundaries. A more general version of [`bit_unpack`](#bit_unpack).
+
+```cpp
+template <std::size_t... Boundaries, typename T>
+constexpr auto bit_destructure(T value);
+// Returns a std::array<T, sizeof...(Boundaries) + 1>
+```
+
+The template arguments specify the split points in _increasing_ order. The
+returned elements are in _increasing_ order of significance (least significant
+first).
+
+**Example**
+
+```cpp
+#include <stdx/bit.hpp>
+#include <cassert>
+
+auto const [a, b, c] = stdx::bit_destructure<8, 24>(0x1234'5678u);
+assert(a == 0x78u);   // bits [0, 8)
+assert(b == 0x3456u); // bits [8, 24)
+assert(c == 0x12u);   // bits [24, 32)
+```
+
+<Note>
+  Unlike `bit_unpack`, `bit_destructure` returns elements in increasing order
+  of significance and its template arguments must be in increasing order.
+</Note>
+
+---
+
+## `bit_mask`
+
+Constructs a bitmask for a closed inclusive bit range `[Lsb, Msb]`.
+
+```cpp
+// Template-argument form
+template <typename T, std::size_t Msb, std::size_t Lsb = 0>
+constexpr auto bit_mask() -> T;
+
+// Value-argument form
+template <typename T>
+constexpr auto bit_mask(std::size_t msb, std::size_t lsb = 0) -> T;
+```
+
+`T` must be an unsigned integral type or a `std::array` of unsigned integral
+types. For array types, elements are ordered least significant to most
+significant.
+
+**Example — template form**
+
+```cpp
+#include <stdx/bit.hpp>
+
+constexpr auto x = stdx::bit_mask<std::uint8_t, 5, 3>();
+static_assert(x == std::uint8_t{0b0011'1000});
+
+// Lsb defaults to 0
+constexpr auto y = stdx::bit_mask<std::uint8_t, 5>();
+static_assert(y == std::uint8_t{0b0011'1111});
+
+// Omitting both means the full type range
+constexpr auto z = stdx::bit_mask<std::uint8_t>();
+static_assert(z == std::uint8_t{0b1111'1111});
+```
+
+**Example — array type**
+
+```cpp
+#include <stdx/bit.hpp>
+#include <array>
+
+// Mask bits [0, 20) across a 3-byte array
+constexpr auto x = stdx::bit_mask<std::array<std::uint8_t, 3>, 19>();
+// x == { 0xff, 0xff, 0x0f }
+```
+
+**Example — value form**
+
+```cpp
+#include <stdx/bit.hpp>
+
+constexpr auto x = stdx::bit_mask<std::uint8_t>(5, 3);
+static_assert(x == std::uint8_t{0b0011'1000});
+```
+
+---
+
+## `bit_pack`
+
+Packs multiple unsigned integral values into a wider unsigned integral type.
+Arguments are listed in _decreasing_ significance order (most significant
+first).
+
+```cpp
+template <typename Result, typename... Ts>
+constexpr auto bit_pack(Ts... values) -> Result;
+```
+
+Supported combinations:
+
+| Inputs | Output |
+|---|---|
+| 2 × `uint8_t` | `uint16_t` |
+| 2 × `uint16_t` | `uint32_t` |
+| 2 × `uint32_t` | `uint64_t` |
+| 4 × `uint8_t` | `uint32_t` |
+| 4 × `uint16_t` | `uint64_t` |
+| 8 × `uint8_t` | `uint64_t` |
+
+**Example**
+
+```cpp
+#include <stdx/bit.hpp>
+
+constexpr auto x = stdx::bit_pack<std::uint32_t>(0x12, 0x34, 0x56, 0x78);
+static_assert(x == 0x1234'5678);
+
+// Same result with two 16-bit values
+constexpr auto y = stdx::bit_pack<std::uint32_t>(0x1234, 0x5678);
+static_assert(y == x);
+```
+
+---
+
+## `bit_size`
+
+Returns the size of a type in bits as `std::size_t`. For unsigned integral
+types this equals
+[`std::numeric_limits<T>::digits`](https://en.cppreference.com/w/cpp/types/numeric_limits/digits).
+
+```cpp
+template <typename T>
+constexpr auto bit_size() -> std::size_t;
+```
+
+**Example**
+
+```cpp
+#include <stdx/bit.hpp>
+
+constexpr std::size_t x = stdx::bit_size<std::uint8_t>();
+static_assert(x == 8);
+```
+
+---
+
+## `bit_unpack`
+
+Unpacks an unsigned integral value into a `std::array` of equal-width smaller
+values. Elements are in _decreasing_ significance order (most significant
+first), making `bit_unpack` the inverse of `bit_pack`.
+
+```cpp
+template <typename SmallT, typename T>
+constexpr auto bit_unpack(T value) -> std::array<SmallT, sizeof(T) / sizeof(SmallT)>;
+```
+
+Supported combinations:
+
+| Input | Output |
+|---|---|
+| `uint16_t` | 2 × `uint8_t` |
+| `uint32_t` | 2 × `uint16_t` |
+| `uint32_t` | 4 × `uint8_t` |
+| `uint64_t` | 2 × `uint32_t` |
+| `uint64_t` | 4 × `uint16_t` |
+| `uint64_t` | 8 × `uint8_t` |
+
+**Example**
+
+```cpp
+#include <stdx/bit.hpp>
+#include <cassert>
+
+auto const [a, b] = stdx::bit_unpack<std::uint16_t>(0x1234'5678u);
+assert(a == 0x1234u);  // high 16 bits
+assert(b == 0x5678u);  // low 16 bits
+
+// Round-trip: unpack then repack gives the original value
+constexpr auto arr = stdx::bit_unpack<std::uint16_t>(0x1234'5678u);
+static_assert(stdx::bit_pack<std::uint32_t>(arr[0], arr[1]) == 0x1234'5678u);
+```
+
+---
+
+## `smallest_uint`
+
+Selects the smallest unsigned integral type that can hold a given number of
+bits.
+
+```cpp
+template <std::size_t Bits>
+constexpr auto smallest_uint() -> /* uint8_t | uint16_t | uint32_t | uint64_t */ {};
+
+// Companion alias
+template <std::size_t Bits>
+using smallest_uint_t = decltype(smallest_uint<Bits>());
+```
+
+**Example**
+
+```cpp
+#include <stdx/bit.hpp>
+
+constexpr auto x = stdx::smallest_uint<4>();   // std::uint8_t{}
+constexpr auto y = stdx::smallest_uint<9>();   // std::uint16_t{}
+
+using T = stdx::smallest_uint_t<9>;            // std::uint16_t
+```
+
+<Note>
+  Any bit size over 64 still returns `std::uint64_t`.
+</Note>
+
+---
+
+## `to_be`, `from_be`, `to_le`, `from_le`
+
+Byte-order conversion functions for unsigned integral types. On a big-endian
+machine `to_be` and `from_be` are no-ops; on a little-endian machine they are
+equivalent to `byteswap`. The `to_le` / `from_le` pair does the same for
+little-endian order.
+
+```cpp
+template <typename T> constexpr auto to_be(T value) -> T;
+template <typename T> constexpr auto from_be(T value) -> T;
+template <typename T> constexpr auto to_le(T value) -> T;
+template <typename T> constexpr auto from_le(T value) -> T;
+```
+
+For `std::uint8_t` all four functions are always no-ops.
+
+**Example — write a big-endian IPv4 address**
+
+```cpp
+#include <stdx/bit.hpp>
+#include <cstdint>
+
+constexpr auto localhost = std::uint32_t{0x7f'00'00'01}; // 127.0.0.1
+auto dest_addr = stdx::to_be(localhost); // big-endian wire format
+```
+
+<Note>
+  `to_be` and `from_be` have identical implementations on any given machine
+  (both are either no-ops or byteswaps), but both names are provided for
+  clarity of intent.
+</Note>
+
+<Warning>
+  `from_be` is **not** the same as `to_le`. These functions are named from the
+  perspective of the serialisation format: use `to_be`/`from_be` for big-endian
+  data and `to_le`/`from_le` for little-endian data.
+</Warning>

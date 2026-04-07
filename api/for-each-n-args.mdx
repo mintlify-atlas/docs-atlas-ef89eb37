@@ -1,0 +1,115 @@
+---
+title: "for_each_n_args.hpp"
+description: "Call a function repeatedly with successive fixed-size batches drawn from a variadic argument pack."
+---
+
+`for_each_n_args` lets you invoke a callable repeatedly, drawing a fixed-size batch of arguments from a variadic pack on each call.
+
+```cpp
+#include <stdx/for_each_n_args.hpp>
+```
+
+## Overview
+
+When you have a flat list of arguments that logically belong in groups, `for_each_n_args` handles the iteration for you instead of requiring manual index arithmetic.
+
+```cpp
+auto f(int x, int y) -> void { /* use x and y */ }
+
+stdx::for_each_n_args(f, 1, 2, 3, 4);
+// calls f(1, 2), then f(3, 4)
+```
+
+The argument pack is divided into batches whose size equals the arity of the passed function. The total number of arguments must be a multiple of the batch size.
+
+## Interface
+
+```cpp
+template <std::size_t N = 0, typename F, typename... Args>
+void for_each_n_args(F&& f, Args&&... args);
+```
+
+| Parameter | Description |
+|---|---|
+| `N` | Optional explicit batch size. When `0` (the default), the batch size is inferred from the arity of `F`. |
+| `f` | The callable to invoke. |
+| `args...` | The argument pack. Its size must be a multiple of the batch size. |
+
+A `static_assert` fires at compile time if `sizeof...(Args) % batch_size != 0`.
+
+## Explicit batch size
+
+The batch size must be supplied explicitly when:
+
+- `F` is a generic (templated) callable whose arity cannot be deduced automatically.
+- `F` has default arguments that you want to use (so the effective call uses fewer arguments than the full signature).
+
+```cpp
+// Generic lambda — arity cannot be deduced without an explicit N
+auto f = [](auto x, auto y) -> void { /* ... */ };
+stdx::for_each_n_args<2>(f, 1, 2, 3, 4);
+// calls f(1, 2) and f(3, 4)
+```
+
+```cpp
+// Function with a default argument — call with 2 args per batch
+auto g(int x, int y, int z = 42) -> void { /* ... */ }
+stdx::for_each_n_args<2>(g, 1, 2, 3, 4);
+// calls g(1, 2, 42) and g(3, 4, 42)
+```
+
+## Examples
+
+<Tabs>
+  <Tab title="Default (inferred arity)">
+```cpp
+#include <stdx/for_each_n_args.hpp>
+#include <iostream>
+
+auto print_pair(int a, int b) -> void {
+    std::cout << '(' << a << ',' << b << ")\n";
+}
+
+int main() {
+    stdx::for_each_n_args(print_pair, 10, 20, 30, 40, 50, 60);
+    // (10,20)
+    // (30,40)
+    // (50,60)
+}
+```
+  </Tab>
+  <Tab title="Explicit batch size">
+```cpp
+#include <stdx/for_each_n_args.hpp>
+
+auto process(auto key, auto value) -> void { /* ... */ }
+
+// Generic lambda — must specify N
+stdx::for_each_n_args<2>(process,
+    "width",  800,
+    "height", 600);
+// process("width", 800)
+// process("height", 600)
+```
+  </Tab>
+  <Tab title="Default arguments">
+```cpp
+#include <stdx/for_each_n_args.hpp>
+
+auto log(int code, const char* msg, bool fatal = false) -> void { /* ... */ }
+
+// Invoke with 2-argument batches; 'fatal' uses its default each time
+stdx::for_each_n_args<2>(log,
+    404, "Not found",
+    500, "Internal error");
+// log(404, "Not found", false)
+// log(500, "Internal error", false)
+```
+  </Tab>
+</Tabs>
+
+## Notes
+
+- All arguments are forwarded, so move-only types work correctly.
+- The batch size is determined entirely at compile time; there is no runtime overhead.
+- Arity detection relies on [`function_traits`](/api/function-traits). For generic callables where arity cannot be inferred, always supply `N` explicitly.

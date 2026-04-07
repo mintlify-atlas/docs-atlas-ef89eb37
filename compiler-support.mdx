@@ -1,0 +1,55 @@
+---
+title: "Compiler Support"
+description: "Supported GCC and Clang versions and C++ standard requirements for each stdx branch."
+---
+
+`stdx` is tested against specific compiler versions on two branches. Choose the branch that matches your C++ standard target.
+
+## Supported compilers
+
+<Tabs>
+  <Tab title="main (C++23)">
+    The `main` branch targets **C++23** and is under active development.
+
+    | Compiler | Versions |
+    |---|---|
+    | GCC | 12, 13, 14 |
+    | Clang | 18, 19, 20, 22 |
+
+    ```cmake
+    set(CMAKE_CXX_STANDARD 23)
+    ```
+  </Tab>
+  <Tab title="cpp20 (C++20)">
+    The `cpp20` branch targets **C++20** and is supported (but not actively developed).
+
+    | Compiler | Versions |
+    |---|---|
+    | GCC | 12, 13, 14 |
+    | Clang | 14, 15, 16, 17, 18, 19, 20, 21 |
+
+    ```cmake
+    set(CMAKE_CXX_STANDARD 20)
+    ```
+  </Tab>
+</Tabs>
+
+## C++17 note
+
+C++17 is not officially supported, but many features in the `cpp20` branch will work with C++17. There is no guarantee of compatibility and no dedicated branch for C++17.
+
+<Note>
+  The default C++ standard in the CMake build is C++23. Override it by setting `CMAKE_CXX_STANDARD` before consuming `stdx`.
+</Note>
+
+## Selecting a branch with CPM
+
+```cmake
+# C++23 — main branch
+cpmaddpackage("gh:intel/cpp-std-extensions#<main-hash>")
+
+# C++20 — cpp20 branch
+cpmaddpackage("gh:intel/cpp-std-extensions@cpp20#<cpp20-hash>")
+```
+
+Replace `<main-hash>` / `<cpp20-hash>` with the specific git commit hash you want to pin.

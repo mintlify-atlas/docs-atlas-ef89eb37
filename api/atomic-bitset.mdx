@@ -1,0 +1,250 @@
+---
+title: 'atomic_bitset'
+description: 'A lock-free atomic bitset with configurable storage type, built on stdx::bitset — providing thread-safe bit manipulation with explicit memory ordering.'
+---
+
+`stdx::atomic_bitset<N>` provides atomic bit manipulation on top of `stdx::bitset`. All non-constructor operations are lock-free (bounded by the platform's maximum lock-free integral type) and accept an optional `std::memory_order`.
+
+```cpp
+#include <stdx/atomic_bitset.hpp>
+```
+
+## Template signature
+
+```cpp
+template <auto N, typename StorageElem = /* smallest unsigned type that fits N */>
+class stdx::atomic_bitset;
+```
+
+| Parameter     | Description |
+|---------------|-------------|
+| `N`           | Number of bits. Must fit within a single lock-free integral type on the target platform. |
+| `StorageElem` | Unsigned integral storage element type. Same automatic selection as `stdx::bitset`. |
+
+<Warning>
+`atomic_bitset` is limited to sizes that fit in a single atomic word. The maximum
+size depends on the platform's lock-free capabilities (typically 8, 16, 32, or 64
+bits).
+</Warning>
+
+## Storage type selection
+
+```cpp
+using A = stdx::atomic_bitset<8>;   // uint8_t storage
+using B = stdx::atomic_bitset<16>;  // uint16_t storage
+using C = stdx::atomic_bitset<32>;  // uint32_t storage
+using D = stdx::atomic_bitset<64>;  // uint64_t storage
+```
+
+## Constructors
+
+All constructors are `constexpr`. No other member functions are `constexpr`.
+
+```cpp
+constexpr atomic_bitset();
+
+constexpr explicit atomic_bitset(std::uint64_t value);
+constexpr explicit atomic_bitset(stdx::place_bits_t, auto... positions);
+constexpr explicit atomic_bitset(stdx::all_bits_t);
+constexpr explicit atomic_bitset(std::string_view str,
+                                 std::size_t pos = 0,
+                                 std::size_t n   = std::string_view::npos,
+                                 char one        = '1');
+```
+
+```cpp
+using namespace std::string_view_literals;
+
+auto bs0 = stdx::atomic_bitset<8>{};
+auto bs1 = stdx::atomic_bitset<8>{stdx::all_bits};             // 0b1111'1111
+auto bs2 = stdx::atomic_bitset<8>{stdx::place_bits, 0, 1, 3};  // 0b0000'1011
+auto bs3 = stdx::atomic_bitset<8>{0b1011};
+auto bs4 = stdx::atomic_bitset<8>{"1011"sv};
+```
+
+## Member functions
+
+All non-constructor functions accept an optional `std::memory_order` parameter
+(defaulting to `std::memory_order_seq_cst`).
+
+### `size`
+
+```cpp
+constexpr static std::integral_constant<std::size_t, N> size{};
+```
+
+### `load` and `store`
+
+```cpp
+auto load(std::memory_order order = std::memory_order_seq_cst) const
+    -> stdx::bitset<N, StorageElem>;
+
+auto store(stdx::bitset<N, StorageElem> b,
+           std::memory_order order = std::memory_order_seq_cst) -> void;
+```
+
+`load` returns a copy of the current value as a (non-atomic) `stdx::bitset`.
+`store` atomically replaces the value.
+
+`atomic_bitset` is also implicitly convertible to its corresponding `stdx::bitset`,
+which is equivalent to calling `load()` with sequential consistency.
+
+```cpp
+auto abs = stdx::atomic_bitset<8>{0b1010ul};
+stdx::bitset<8> copy = abs.load();    // or: stdx::bitset<8> copy = abs;
+abs.store(copy);
+```
+
+### `operator[]`
+
+```cpp
+template <typename T>
+[[nodiscard]] auto operator[](T idx) const -> bool;
+```
+
+Reads the bit at position `idx`. Equivalent to `load()[idx]`.
+
+### `set`
+
+```cpp
+// Set or clear a single bit — returns the previous value as a bitset
+template <typename T>
+auto set(T idx, bool value = true,
+         std::memory_order order = std::memory_order_seq_cst) -> stdx::bitset<N, StorageElem>;
+
+// Set a range of bits
+auto set(stdx::lsb_t lsb, stdx::msb_t msb, bool value = true,
+         std::memory_order order = std::memory_order_seq_cst) -> stdx::bitset<N, StorageElem>;
+auto set(stdx::lsb_t lsb, stdx::length_t len, bool value = true,
+         std::memory_order order = std::memory_order_seq_cst) -> stdx::bitset<N, StorageElem>;
+
+// Set all bits — returns *this (no previous value)
+auto set(std::memory_order order = std::memory_order_seq_cst) -> atomic_bitset&;
+```
+
+When called with a specific bit position or range, `set` returns the **previous**
+value of the bitset. When called with no bit argument (setting all bits), it
+performs a plain `store` and returns `*this`.
+
+```cpp
+auto abs  = stdx::atomic_bitset<8>{0b1010ul};
+auto prev = abs.set(0);
+// abs  == 0b1011
+// prev == 0b1010 (a stdx::bitset<8>)
+```
+
+<Note>
+When `set()` or `reset()` are called **without** specifying bits, they return a
+reference to the `atomic_bitset` because the underlying operation is a plain
+`store` — there is no previous value to return.
+</Note>
+
+### `reset`
+
+```cpp
+// Clear a single bit — returns previous value
+template <typename T>
+auto reset(T idx, std::memory_order order = std::memory_order_seq_cst)
+    -> stdx::bitset<N, StorageElem>;
+
+// Clear a range
+auto reset(stdx::lsb_t lsb, stdx::msb_t msb,
+           std::memory_order order = std::memory_order_seq_cst)
+    -> stdx::bitset<N, StorageElem>;
+auto reset(stdx::lsb_t lsb, stdx::length_t len,
+           std::memory_order order = std::memory_order_seq_cst)
+    -> stdx::bitset<N, StorageElem>;
+
+// Clear all bits — returns *this
+auto reset(std::memory_order order = std::memory_order_seq_cst) -> atomic_bitset&;
+```
+
+### `flip`
+
+```cpp
+// Flip a single bit — returns previous value
+template <typename T>
+auto flip(T idx, std::memory_order order = std::memory_order_seq_cst)
+    -> stdx::bitset<N, StorageElem>;
+
+// Flip a range
+auto flip(stdx::lsb_t lsb, stdx::msb_t msb,
+          std::memory_order order = std::memory_order_seq_cst)
+    -> stdx::bitset<N, StorageElem>;
+auto flip(stdx::lsb_t lsb, stdx::length_t len,
+          std::memory_order order = std::memory_order_seq_cst)
+    -> stdx::bitset<N, StorageElem>;
+
+// Flip all bits — returns previous value
+auto flip(std::memory_order order = std::memory_order_seq_cst)
+    -> stdx::bitset<N, StorageElem>;
+```
+
+### `all`, `any`, `none`, `count`
+
+```cpp
+[[nodiscard]] auto all  (std::memory_order = std::memory_order_seq_cst) const -> bool;
+[[nodiscard]] auto any  (std::memory_order = std::memory_order_seq_cst) const -> bool;
+[[nodiscard]] auto none (std::memory_order = std::memory_order_seq_cst) const -> bool;
+[[nodiscard]] auto count(std::memory_order = std::memory_order_seq_cst) const -> std::size_t;
+```
+
+Each is equivalent to `load(order)` followed by the corresponding operation on
+the resulting `stdx::bitset`.
+
+### `to` and `to_natural`
+
+```cpp
+template <typename T>
+[[nodiscard]] auto to(std::memory_order order = std::memory_order_seq_cst) const -> T;
+
+[[nodiscard]] auto to_natural(std::memory_order order = std::memory_order_seq_cst) const
+    -> StorageElem;
+```
+
+```cpp
+auto abs = stdx::atomic_bitset<11>{0b101};
+auto i   = abs.to<std::uint64_t>();  // 5 as uint64_t
+auto j   = abs.to_natural();         // 5 as uint16_t
+```
+
+## Enumeration support
+
+`atomic_bitset` supports the same enum-valued bit positions as `stdx::bitset`:
+
+```cpp
+enum struct Bits { ZERO, ONE, TWO, THREE, MAX };
+
+auto abs = stdx::atomic_bitset<Bits::MAX>{stdx::all_bits}; // 4 bits
+auto prev = abs.set(Bits::ZERO);
+abs.reset(Bits::ONE);
+abs.flip(Bits::TWO);
+bool b = abs[Bits::THREE];
+```
+
+## Operations not available on `atomic_bitset`
+
+The following operations from `stdx::bitset` are intentionally absent:
+
+| Operation | Reason omitted |
+|-----------|----------------|
+| `operator==`, `\|`, `&`, `^`, `-` | Binary operations cannot guarantee atomic semantics across two operands |
+| `operator<<`, `operator>>` | No atomic shift instructions |
+| `operator~` | Caller can use `load()` and then `~` on the resulting `bitset` |
+| `for_each` | Atomic semantics across multiple reads are unclear |
+| `lowest_unset` | No atomic bit-scan instructions |
+
+For any of these, load the value first and then operate on the resulting
+`stdx::bitset`:
+
+```cpp
+auto abs  = stdx::atomic_bitset<8>{0b1010ul};
+auto snap = abs.load();          // take a consistent snapshot
+auto neg  = ~snap;               // operate on the snapshot
+bool lsb  = snap.lowest_unset();
+```
+
+## Related
+
+- [bitset](/api/bitset) — Non-atomic variant with the full interface
+- [Containers guide](/guides/containers)

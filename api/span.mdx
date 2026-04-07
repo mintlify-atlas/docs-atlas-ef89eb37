@@ -1,0 +1,127 @@
+---
+title: 'span'
+description: 'stdx::span — a C++20 std::span polyfill available in C++17, with dynamic and static extents.'
+---
+
+`#include <stdx/span.hpp>`
+
+Provides `stdx::span`, an implementation of
+[`std::span`](https://en.cppreference.com/w/cpp/container/span) available in
+C++17. The interface mirrors the C++20 standard closely.
+
+---
+
+## Overview
+
+A span is a non-owning view over a contiguous sequence of elements. It stores
+a pointer and (optionally) a size. When the size is known at compile time it
+can be encoded in the type itself as a static extent.
+
+```cpp
+namespace stdx {
+    inline constexpr std::size_t dynamic_extent = std::numeric_limits<std::size_t>::max();
+
+    template <typename T, std::size_t Extent = dynamic_extent>
+    class span;
+}
+```
+
+---
+
+## Construction
+
+```cpp
+// From a pointer and size (dynamic extent)
+stdx::span<int> s1{ptr, count};
+
+// From two pointers (dynamic extent)
+stdx::span<int> s2{first, last};
+
+// From a C-style array (static extent deduced)
+int arr[5]{};
+stdx::span<int, 5> s3{arr};
+
+// From a std::array (static extent deduced)
+std::array<int, 4> a{};
+stdx::span<int, 4> s4{a};
+
+// From another span
+stdx::span<int> s5{s1};
+```
+
+---
+
+## Element access
+
+```cpp
+span[i]          // element at index i (unchecked)
+span.front()     // first element
+span.back()      // last element
+span.data()      // underlying pointer
+```
+
+---
+
+## Observers
+
+```cpp
+span.size()      // number of elements
+span.size_bytes() // size in bytes
+span.empty()     // true if size() == 0
+```
+
+---
+
+## Subviews
+
+```cpp
+span.first(n)       // first n elements (dynamic extent)
+span.last(n)        // last n elements (dynamic extent)
+span.subspan(off)   // subspan starting at offset
+span.subspan(off, count)
+
+// Static-extent versions (extent known at compile time)
+span.first<N>()
+span.last<N>()
+span.subspan<Offset, Count>()
+```
+
+---
+
+## Iteration
+
+`stdx::span` satisfies the range concept and provides begin/end iterators for
+use with range-based for loops and standard algorithms.
+
+```cpp
+for (auto const& elem : span) { /* ... */ }
+```
+
+---
+
+## Example
+
+```cpp
+#include <stdx/span.hpp>
+#include <array>
+#include <numeric>
+#include <cstdio>
+
+int main() {
+    std::array<int, 6> data{1, 2, 3, 4, 5, 6};
+
+    // Dynamic-extent span over the whole array
+    stdx::span<int> all{data};
+    std::printf("size: %zu\n", all.size());  // 6
+
+    // Static-extent first half
+    auto first_three = all.first<3>();
+    int sum = std::accumulate(first_three.begin(), first_three.end(), 0);
+    std::printf("sum of first 3: %d\n", sum);  // 6
+}
+```
+
+<Note>
+  `stdx::span` is available in C++17 whereas `std::span` requires C++20. On
+  C++20 and later builds the two are largely interchangeable.
+</Note>

@@ -1,97 +1,87 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "stdx — C++ Standard Extensions"
+description: "A header-only C++ library that backports modern standard library features and adds useful extras, all in the stdx namespace."
 ---
 
-## Setting up
+`stdx` is a header-only C++ library with two aims:
 
-Get your documentation site up and running in minutes.
+- **Polyfill**: use features from C++20, C++23, and beyond in earlier C++ versions, with a common interface that minimizes `#ifdef` noise
+- **Extend**: add useful utilities that belong at the base level but are missing from the standard
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
+Everything lives in the `stdx` namespace. Headers mirror the standard library naming where applicable.
 
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Add stdx to your project in minutes and write your first code
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Compiler Support" icon="microchip" href="/compiler-support">
+    Supported GCC and Clang versions, C++ standard requirements
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="API Reference" icon="code" href="/api/optional">
+    Browse all 40+ headers with full type signatures and examples
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Guides" icon="book-open" href="/guides/polyfills">
+    In-depth guides for polyfills, compile-time programming, and containers
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why stdx?
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="Compact optional" icon="circle-half-stroke" href="/api/optional">
+    `stdx::optional` uses tombstone traits to avoid the extra `bool` overhead of `std::optional`, halving storage for small types like enums
+  </Card>
+  <Card title="Compile-time strings" icon="text-size" href="/api/ct-string">
+    `ct_string` is a structural type usable as a non-type template parameter — pass string literals directly to templates
+  </Card>
+  <Card title="Faster tuple" icon="layer-group" href="/api/tuple">
+    `stdx::tuple` compiles faster than `std::tuple` and adds `fold_left`, `fold_right`, `join`, and indexed access
+  </Card>
+  <Card title="Constexpr containers" icon="database" href="/api/cx-vector">
+    Fixed-capacity containers (`cx_vector`, `cx_set`, `cx_map`, `cx_queue`) work at compile time with no allocations
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Getting started
 
-## Need inspiration?
+<Steps>
+  <Step title="Add stdx to your CMake project">
+    The easiest way is via [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake):
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+    ```cmake CMakeLists.txt
+    cpmaddpackage("gh:intel/cpp-std-extensions#<git-hash>")
+    target_link_libraries(my_target PRIVATE stdx)
+    ```
+  </Step>
+  <Step title="Include a header">
+    All headers are in `include/stdx/`. Include only what you need:
+
+    ```cpp
+    #include <stdx/optional.hpp>
+    #include <stdx/tuple.hpp>
+    #include <stdx/ct_string.hpp>
+    ```
+  </Step>
+  <Step title="Use the stdx namespace">
+    Everything is in `stdx`. No macros required for normal use:
+
+    ```cpp
+    #include <stdx/optional.hpp>
+
+    enum struct Color : std::uint8_t { Red, Green, Blue };
+
+    template <> struct stdx::tombstone_traits<Color> {
+        constexpr auto operator()() const {
+            return static_cast<Color>(0xffu);
+        }
+    };
+
+    // sizeof(stdx::optional<Color>) == 1, not 2
+    auto c = stdx::optional<Color>{Color::Red};
+    ```
+  </Step>
+</Steps>
+
+<Note>
+  `stdx` targets C++23 on the `main` branch. A C++20-compatible branch is also maintained. See [Compiler Support](/compiler-support) for details.
+</Note>

@@ -1,0 +1,214 @@
+---
+title: 'Error handling'
+description: 'Panic handlers, exception-free optional, and compile-time assertion diagnostics in stdx.'
+---
+
+stdx is designed for use in environments where exceptions are disabled or undesirable — embedded systems, hard real-time code, and safety-critical software. This guide covers the three main tools for error handling and defensive programming: `panic`, `stdx::optional`, and `STATIC_ASSERT`.
+
+## `stdx::panic`: customizable fatal error handling
+
+When something fundamentally wrong happens — a violated precondition, a container overflow, an invalid node insertion — stdx calls `panic`. Think of it as `assert`, but with customizable behaviour.
+
+```cpp
+#include <stdx/panic.hpp>
+
+// call signature (roughly):
+stdx::panic("reason for failure", extra_args...);
+```
+
+### Default behaviour
+
+The default panic handler does nothing. You must install a custom handler to get meaningful behaviour in your application.
+
+### Registering a custom handler
+
+A panic handler is a struct with a `static panic` method. Register it by specializing `stdx::panic_handler<>`:
+
+```cpp
+struct my_panic_handler {
+    // runtime-only overload
+    static auto panic(auto&&... args) noexcept -> void {
+        // log args, then terminate
+        std::terminate();
+    }
+
+    // compile-time string overload (C++20 and later)
+    template <stdx::ct_string S>
+    static auto panic(auto&&... args) noexcept -> void {
+        // S is the compile-time reason string
+        // args are additional runtime context
+        log_fatal(S, args...);
+        std::terminate();
+    }
+};
+
+template <> inline auto stdx::panic_handler<> = my_panic_handler{};
+```
+
+<Note>
+In C++20 and later, stdx always calls `panic` with a compile-time string argument via the `template <ct_string S>` overload. In C++17, it calls with a single `char const*`. Providing both overloads makes your handler compatible with both.
+</Note>
+
+### Where panic is triggered in stdx
+
+stdx components call `panic` internally in well-defined situations:
+
+| Component | Trigger condition |
+|---|---|
+| `cx_queue` (safe policy) | Push to full queue or pop from empty queue |
+| `intrusive_list` (checked policy) | Insert a node whose pointers are non-null |
+| `intrusive_list` (checked policy) | Remove a node that is not in the list |
+
+You can integrate `panic` with a structured logging framework as a "fatal" log call, passing through any additional context your application needs.
+
+See the [panic API reference](/api/panic) for details.
+
+## `stdx::optional`: no-exception access
+
+`stdx::optional` does not use exceptions. There is no `std::bad_optional_access`. Accessing a disengaged optional returns the **tombstone value** instead.
+
+This is intentional: in exception-free environments, the tombstone-based approach means you get a well-defined (if potentially surprising) value rather than a program termination from an unhandled exception.
+
+```cpp
+#include <stdx/optional.hpp>
+
+enum struct Status : std::uint8_t { Ok = 0, Err = 1 };
+
+template <> struct stdx::tombstone_traits<Status> {
+    constexpr auto operator()() const {
+        return static_cast<Status>(0xffu); // 0xff is the "no value" sentinel
+    }
+};
+
+stdx::optional<Status> o{}; // disengaged
+
+Status s = *o; // returns the tombstone value (0xff), no exception
+```
+
+### Using `tombstone_value` inline
+
+For cases where you don't want a global `tombstone_traits` specialization, supply the tombstone inline:
+
+```cpp
+auto o = stdx::optional<int, stdx::tombstone_value<-1>>{};
+// accessing a disengaged o returns -1
+```
+
+### Monadic chaining for safe access
+
+Rather than directly accessing the value of an optional, prefer the monadic operations. They propagate disengaged state through a chain of operations:
+
+```cpp
+auto result = get_optional_value()
+    .and_then([](Status s) -> stdx::optional<int> {
+        if (s == Status::Ok) return 42;
+        return {};
+    })
+    .transform([](int x) { return x * 2; })
+    .or_else([]() -> stdx::optional<int> {
+        return 0; // default on failure
+    });
+```
+
+- `and_then` — chain a function that itself returns an optional; short-circuits on disengaged input
+- `transform` — apply a function to the value if engaged; propagates disengaged state
+- `or_else` — provide a fallback if disengaged
+
+These C++23 monadic operations are available on `stdx::optional` from C++17 onwards.
+
+### Multi-optional `transform`
+
+When you need to combine multiple optionals, the free-function `transform` short-circuits if any input is disengaged:
+
+```cpp
+auto a = stdx::optional<int, stdx::tombstone_value<-1>>{10};
+auto b = stdx::optional<int, stdx::tombstone_value<-1>>{20};
+auto c = stdx::optional<int, stdx::tombstone_value<-1>>{};   // disengaged
+
+auto sum_ab = transform([](int x, int y) { return x + y; }, a, b);
+// sum_ab is engaged: 30
+
+auto sum_ac = transform([](int x, int y) { return x + y; }, a, c);
+// sum_ac is disengaged: c was not engaged
+```
+
+<Warning>
+Accessing a disengaged `stdx::optional` returns the tombstone value — it does not throw. Ensure your sentinel is chosen carefully so that it is never a valid value in your domain.
+</Warning>
+
+See the [optional API reference](/api/optional) for the full interface.
+
+## `STATIC_ASSERT`: formatted compile-time errors
+
+`STATIC_ASSERT` extends the built-in `static_assert` with formatted error messages, making it easier to diagnose template errors:
+
+```cpp
+#include <stdx/static_assert.hpp>
+
+template <typename T>
+constexpr auto serialize(T value) {
+    STATIC_ASSERT(std::is_trivially_copyable<T>,
+                  "serialize() requires a trivially copyable type, got {}", T);
+    // ...
+}
+
+serialize(std::string{}); // compile error with formatted message
+```
+
+With clang 15+ or GCC 13.2+, the error output includes the formatted type name:
+
+```bash
+note: because 'static_assert<ct_string<...>{{"serialize() requires a trivially copyable type, got std::basic_string<char>"}}>'
+      evaluated to false
+```
+
+After C++26, the message is even cleaner:
+
+```bash
+error: static assertion failed: serialize() requires a trivially copyable type, got std::basic_string<char>
+```
+
+<Note>
+All arguments to `STATIC_ASSERT` must be compile-time constants — they are formatted via `ct_format` internally. See the [ct-format guide](/guides/compile-time-programming#ct_format-compile-time-formatting) for what counts as "compile-time-friendly".
+</Note>
+
+### `always_false_v` for `constexpr if`
+
+Before C++23, a plain `static_assert(false)` in a `constexpr if` branch is ill-formed even if that branch is never instantiated. Use `always_false_v<T>` to make the assertion type-dependent and therefore only triggered on actual instantiation:
+
+```cpp
+#include <stdx/type_traits.hpp>
+
+template <typename T>
+auto process(T value) {
+    if constexpr (std::is_integral_v<T>) {
+        return value * 2;
+    } else if constexpr (std::is_floating_point_v<T>) {
+        return value + 0.5;
+    } else {
+        // without always_false_v, this fires even if the branch is unreachable
+        static_assert(stdx::always_false_v<T>,
+                      "process() does not support this type");
+    }
+}
+```
+
+`always_false_v<T>` is always `false` at compile time, but its value depends on `T`, so the assertion is only evaluated when the branch is actually instantiated.
+
+See the [static-assert API reference](/api/static-assert) and [type-traits API reference](/api/type-traits) for details.
+
+## Summary
+
+<AccordionGroup>
+  <Accordion title="When to use panic">
+    Use `panic` for unrecoverable errors: violated preconditions, capacity overflows, and internal invariant failures. Install a custom `panic_handler` early in your project to connect it to your logging or crash-reporting infrastructure.
+  </Accordion>
+
+  <Accordion title="When to use stdx::optional">
+    Use `stdx::optional` when you want a smaller footprint than `std::optional` for types with unused bit patterns (enumerations, small integers). Use the monadic operations (`and_then`, `transform`) to chain fallible operations safely without explicit null checks.
+  </Accordion>
+
+  <Accordion title="When to use STATIC_ASSERT">
+    Use `STATIC_ASSERT` instead of `static_assert` when you want to include type names or values in the error message to help diagnose which instantiation caused the failure. Use `always_false_v<T>` in `constexpr if` else-branches to get a well-scoped assertion.
+  </Accordion>
+</AccordionGroup>

@@ -1,0 +1,281 @@
+---
+title: 'bitset'
+description: 'A constexpr-capable bitset with configurable storage type, enum support, and efficient iteration — a drop-in enhancement of std::bitset.'
+---
+
+`stdx::bitset<N>` mirrors `std::bitset` but is fully `constexpr` in C++17 and adds several capabilities: a configurable storage element type, enum-valued bit positions, efficient set-bit iteration, and set-difference arithmetic.
+
+```cpp
+#include <stdx/bitset.hpp>
+```
+
+## Template signature
+
+```cpp
+template <auto N, typename StorageElem = /* smallest unsigned type that fits N */>
+class stdx::bitset;
+```
+
+| Parameter     | Description |
+|---------------|-------------|
+| `N`           | Number of bits. May be an integer or an enum value (the enum's underlying value is used as the size). |
+| `StorageElem` | Unsigned integral storage element type. Defaults to the smallest unsigned type that fits `N`, or `uint64_t` for sizes greater than 64. |
+
+<Note>
+`StorageElem` must be an unsigned integral type. The storage type controls the
+`value_type` of the underlying array and may affect efficiency for platform-specific
+operations like popcount or bit scan.
+</Note>
+
+## Storage type selection
+
+When `StorageElem` is omitted, the smallest fitting type is chosen automatically:
+
+```cpp
+using A = stdx::bitset<8>;              // uint8_t storage
+using B = stdx::bitset<16>;             // uint16_t storage
+using C = stdx::bitset<32>;             // uint32_t storage
+using D = stdx::bitset<64>;             // uint64_t storage
+using E = stdx::bitset<128>;            // array of uint64_t
+using F = stdx::bitset<128, uint8_t>;   // array of uint8_t (explicit)
+```
+
+## Constructors
+
+```cpp
+// Default — all bits clear
+constexpr bitset();
+
+// From an integer value
+constexpr explicit bitset(std::uint64_t value);
+
+// Specify individual bit positions to set
+constexpr explicit bitset(stdx::place_bits_t, auto... positions);
+
+// Set all bits
+constexpr explicit bitset(stdx::all_bits_t);
+
+// From a string_view (optional offset, length, and 'one' character)
+constexpr explicit bitset(std::string_view str,
+                          std::size_t pos = 0,
+                          std::size_t n   = std::string_view::npos,
+                          char one        = '1');
+```
+
+### Construction examples
+
+```cpp
+// From an integer
+auto bs1 = stdx::bitset<8>{0b1100};            // bits 2 and 3 set
+
+// Specifying bit positions explicitly
+auto bs2 = stdx::bitset<8>{stdx::place_bits, 2, 3};  // bits 2 and 3 set
+
+// All bits set
+auto bs3 = stdx::bitset<8>{stdx::all_bits};    // 0b1111'1111
+
+// From a string_view
+using namespace std::string_view_literals;
+auto bs4 = stdx::bitset<8>{"1100"sv};           // bits 2 and 3 set
+auto bs5 = stdx::bitset<8>{"1100"sv, 0, 2};     // bits 0 and 1 set (substring)
+auto bs6 = stdx::bitset<8>{"AABB"sv, 0, 2, 'A'};// bits 0 and 1 set (custom char)
+```
+
+## Member functions
+
+### `size`
+
+```cpp
+constexpr static std::integral_constant<std::size_t, N> size{};
+```
+
+Returns the number of bits. Always `constexpr`.
+
+### `operator[]`
+
+```cpp
+template <typename T>
+[[nodiscard]] constexpr auto operator[](T idx) const -> bool;
+```
+
+Read-only bit access. `idx` may be an integer or an enum value of the correct type.
+
+<Note>
+Unlike `std::bitset`, `operator[]` does **not** return a proxy reference — it is
+read-only. Use `set(idx, value)` to write individual bits.
+</Note>
+
+### `set`
+
+```cpp
+// Set or clear a single bit (default: set)
+template <typename T>
+constexpr auto set(T idx, bool value = true) -> bitset&;
+
+// Set a range from LSB to MSB (inclusive)
+constexpr auto set(stdx::lsb_t lsb, stdx::msb_t msb, bool value = true) -> bitset&;
+
+// Set a range from LSB with a given length
+constexpr auto set(stdx::lsb_t lsb, stdx::length_t len, bool value = true) -> bitset&;
+
+// Set all bits
+constexpr auto set() -> bitset&;
+```
+
+### `reset`
+
+```cpp
+// Clear a single bit
+template <typename T>
+constexpr auto reset(T idx) -> bitset&;
+
+// Clear a range
+constexpr auto reset(stdx::lsb_t lsb, stdx::msb_t msb) -> bitset&;
+constexpr auto reset(stdx::lsb_t lsb, stdx::length_t len) -> bitset&;
+
+// Clear all bits
+constexpr auto reset() -> bitset&;
+```
+
+### `flip`
+
+```cpp
+// Toggle a single bit
+template <typename T>
+constexpr auto flip(T idx) -> bitset&;
+
+// Toggle all bits
+constexpr auto flip() -> bitset&;
+```
+
+### `count`, `all`, `any`, `none`
+
+```cpp
+[[nodiscard]] constexpr auto count() const -> std::size_t;
+[[nodiscard]] constexpr auto all()   const -> bool;
+[[nodiscard]] constexpr auto any()   const -> bool;
+[[nodiscard]] constexpr auto none()  const -> bool;
+```
+
+### `lowest_unset`
+
+```cpp
+[[nodiscard]] constexpr auto lowest_unset() const;
+```
+
+Returns the index of the lowest unset (zero) bit. Useful for tracking free slots.
+
+```cpp
+auto bs = stdx::bitset<8>{0b11'0111ul};
+auto i  = bs.lowest_unset(); // i == 3
+```
+
+### `to` and `to_natural`
+
+```cpp
+// Convert to a specific unsigned integral type (must be large enough)
+template <typename T>
+[[nodiscard]] constexpr auto to() const -> T;
+
+// Convert to the smallest unsigned type that fits all bits
+[[nodiscard]] constexpr auto to_natural() const;
+```
+
+```cpp
+auto bs = stdx::bitset<11>{0b101};
+auto i  = bs.to<std::uint64_t>();  // 5 as uint64_t
+auto j  = bs.to_natural();         // 5 as uint16_t
+```
+
+## Operators
+
+| Operator | Description |
+|----------|-------------|
+| `==`     | Equality comparison |
+| `\|`, `\|=` | Bitwise OR |
+| `&`, `&=`   | Bitwise AND |
+| `^`, `^=`   | Bitwise XOR |
+| `~`         | Bitwise NOT (returns new bitset) |
+| `-`         | Set difference: `a - b` is equivalent to `a & ~b` |
+| `<<`, `<<=` | Left shift |
+| `>>`, `>>=` | Right shift |
+
+## Enumeration support
+
+Enum values can be used as bit positions. The enum's underlying values are the bit
+positions (not powers of two).
+
+```cpp
+enum struct Bits { ZERO, ONE, TWO, THREE, MAX };
+
+// Create a bitset sized by the enum's MAX sentinel
+auto bs = stdx::bitset<Bits::MAX>{stdx::all_bits}; // 4 bits, 0b1111
+
+bs.set(Bits::ZERO);
+bs.reset(Bits::ONE);
+bs.flip(Bits::TWO);
+bool b = bs[Bits::THREE];
+```
+
+<Warning>
+Enum values represent **positions**, not bitmask values. `Bits::TWO` selects bit 2
+(value `0b100`), not the integer 2.
+</Warning>
+
+## Free functions
+
+### `for_each`
+
+```cpp
+template <typename F, auto M, typename... S>
+constexpr auto for_each(F&& f, stdx::bitset<M, S> const&... bs) -> F;
+```
+
+Calls `f` with each set bit index in order from LSB to MSB.
+
+```cpp
+auto bs = stdx::bitset<8>{0b1010'1010ul};
+stdx::for_each([](auto i) {
+    // i == 1, 3, 5, 7  (in order)
+}, bs);
+```
+
+### `transform_reduce`
+
+```cpp
+template <typename T, typename F, typename R, auto M, typename... S>
+[[nodiscard]] constexpr auto transform_reduce(F&& f, R&& r, T init,
+                                              stdx::bitset<M, S> const&... bs) -> T;
+```
+
+Applies a transform to each set bit index and reduces the results.
+
+```cpp
+auto bs     = stdx::bitset<8>{0b1010'1010ul};
+auto result = stdx::transform_reduce(
+    [](auto i) { return i * 2; },
+    std::plus{},
+    std::size_t{},
+    bs);
+// result == 1*2 + 3*2 + 5*2 + 7*2 == 32
+```
+
+## Differences from `std::bitset`
+
+| Feature | `std::bitset` | `stdx::bitset` |
+|---------|--------------|----------------|
+| `constexpr` | C++23 only | C++17 |
+| Storage type | Fixed | Configurable |
+| `operator[]` | Proxy reference (read/write) | `bool` (read-only) |
+| Stream I/O | Yes | Not implemented |
+| `std::hash` | Yes | Not implemented |
+| `to_string` / `to_ulong` | Yes | Use `to<T>()` / `to_natural()` |
+| Set difference | No | `operator-` |
+| Enum bit positions | No | Yes |
+| `for_each` / `transform_reduce` | No | Yes |
+| `lowest_unset` | No | Yes |
+
+## Related
+
+- [atomic-bitset](/api/atomic-bitset) — Atomic variant for concurrent access
+- [Containers guide](/guides/containers)

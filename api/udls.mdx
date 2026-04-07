@@ -1,0 +1,148 @@
+---
+title: "udls.hpp"
+description: "User-defined literals for booleans, small indices, integral constants, SI/binary size prefixes, and bit-field descriptors."
+---
+
+```cpp
+#include <stdx/udls.hpp>
+```
+
+All literals live in the `stdx::literals` inline namespace. Bring them into
+scope with:
+
+```cpp
+using namespace stdx::literals;
+```
+
+<Note>
+  Taking a cue from the standard, all UDLs in `stdx` are declared in inline
+  namespaces — typically `stdx::literals`. This prevents collisions when mixing
+  with `std::literals`.
+</Note>
+
+---
+
+## Boolean literals — `_b`, `_true`, `_false`
+
+These give descriptive, template-safe names to boolean template arguments.
+
+```cpp
+using namespace stdx::literals;
+
+template <bool Enabled>
+struct feature { /* ... */ };
+
+using F_on  = feature<"Enabled"_true>;   // bool{true}
+using F_off = feature<"Enabled"_false>;  // bool{false}
+
+// _b always returns true; negate with `not` for false
+using F_on2  = feature<"Enabled"_b>;
+using F_off2 = feature<not "Enabled"_b>;
+```
+
+| Literal   | Returns         | Value   |
+| --------- | --------------- | ------- |
+| `"..."_b`     | `bool`      | `true`  |
+| `"..."_true`  | `bool`      | `true`  |
+| `"..."_false` | `bool`      | `false` |
+
+---
+
+## Small index literals — `"..."_0` through `"..."_9`
+
+Each `_N` literal returns a `std::integral_constant<std::size_t, N>`. They are
+implicitly convertible to `std::size_t` and are useful as tuple-index
+arguments.
+
+```cpp
+using namespace stdx::literals;
+
+auto t = stdx::tuple{1, true, 3.14f};
+auto b = get<"idx"_1>(t); // true (element at index 1)
+```
+
+| Literal     | Type                                          |
+| ----------- | --------------------------------------------- |
+| `"..."_0`   | `std::integral_constant<std::size_t, 0>`      |
+| `"..."_1`   | `std::integral_constant<std::size_t, 1>`      |
+| …           | …                                             |
+| `"..."_9`   | `std::integral_constant<std::size_t, 9>`      |
+
+---
+
+## Integral constant — `_c`
+
+`_c` exists in two forms:
+
+### Variable template `stdx::_c<V>`
+
+Produces a `std::integral_constant` with an inferred type from any integral or
+enum value.
+
+```cpp
+constexpr auto i = stdx::_c<1>;        // std::integral_constant<int, 1>
+
+enum struct E { value = 1 };
+constexpr auto e = stdx::_c<E::value>; // std::integral_constant<E, E::value>
+```
+
+### UDL `N_c`
+
+Produces a `std::integral_constant<std::uint32_t, N>` from a numeric literal.
+
+```cpp
+using namespace stdx::literals;
+
+constexpr auto i = 42_c; // std::integral_constant<std::uint32_t, 42>
+```
+
+---
+
+## SI and binary size prefixes — `_k`, `_M`, `_G`, `_ki`, `_Mi`, `_Gi`
+
+Produce `unsigned long long` values. Useful when specifying buffer sizes or
+memory sizes.
+
+```cpp
+using namespace stdx::literals;
+
+// Decimal SI prefixes
+constexpr auto a = 1_k;  // 1,000
+constexpr auto b = 1_M;  // 1,000,000
+constexpr auto c = 1_G;  // 1,000,000,000
+
+// Binary (IEC) prefixes
+constexpr auto d = 1_ki; // 1,024
+constexpr auto e = 1_Mi; // 1,048,576
+constexpr auto f = 1_Gi; // 1,073,741,824
+```
+
+| Literal | Value                     |
+| ------- | ------------------------- |
+| `N_k`   | N × 1,000                 |
+| `N_M`   | N × 1,000,000             |
+| `N_G`   | N × 1,000,000,000         |
+| `N_ki`  | N × 1,024                 |
+| `N_Mi`  | N × 1,048,576             |
+| `N_Gi`  | N × 1,073,741,824         |
+
+---
+
+## Bit-field descriptor literals — `_lsb`, `_msb`, `_len`
+
+These produce strongly-typed values used when specifying bit fields (e.g. with
+`stdx::bitset`). Each returns a distinct enum type to prevent mixing up
+arguments.
+
+```cpp
+using namespace stdx::literals;
+
+auto field = make_field(3_lsb, 7_msb);   // lsb_t{3}, msb_t{7}
+auto field2 = make_field(0_lsb, 4_len);  // lsb_t{0}, length_t{4}
+```
+
+| Literal | Return type  |
+| ------- | ------------ |
+| `N_lsb` | `stdx::lsb_t`    |
+| `N_msb` | `stdx::msb_t`    |
+| `N_len` | `stdx::length_t` |

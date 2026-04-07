@@ -1,0 +1,175 @@
+---
+title: 'cx_queue'
+description: 'A circular FIFO queue with compile-time capacity and configurable overflow policy — push and pop with safe or unchecked behaviour.'
+---
+
+`stdx::cx_queue<T, N>` is a circular FIFO queue with a compile-time capacity.
+It supports push and pop operations with a configurable overflow/underflow policy.
+
+```cpp
+#include <stdx/cx_queue.hpp>
+```
+
+## Template signature
+
+```cpp
+template <typename T,
+          std::size_t N,
+          typename OverflowPolicy = stdx::safe_overflow_policy>
+class stdx::cx_queue;
+```
+
+| Parameter        | Description |
+|------------------|-------------|
+| `T`              | Element type. |
+| `N`              | Compile-time capacity (maximum number of elements). |
+| `OverflowPolicy` | Policy invoked on overflow or underflow. Defaults to `safe_overflow_policy`. |
+
+## Overflow policies
+
+Two policies are provided:
+
+| Policy | Behaviour |
+|--------|-----------|
+| `stdx::safe_overflow_policy` | Default. Calls [`panic`](/api/panic) on overflow (push when full) or underflow (pop when empty). |
+| `stdx::unsafe_overflow_policy` | No checking. Overflow and underflow result in undefined behaviour. |
+
+You can provide a custom policy by implementing two static functions:
+
+```cpp
+struct custom_overflow_policy {
+    constexpr static auto check_push(std::size_t size, std::size_t capacity) -> void {
+        // Called before every push.
+        // size < capacity means the push is safe.
+    }
+    constexpr static auto check_pop(std::size_t size) -> void {
+        // Called before every front(), back(), and pop().
+        // size > 0 means the pop/peek is safe.
+    }
+};
+```
+
+## Constructors
+
+```cpp
+cx_queue(); // default — empty queue
+```
+
+## Member types
+
+| Type | Definition |
+|------|-----------|
+| `value_type` | `T` |
+| `size_type` | `std::size_t` |
+| `reference` | `T&` |
+| `const_reference` | `T const&` |
+
+## Capacity and size
+
+```cpp
+[[nodiscard]] constexpr auto size()  const -> std::size_t;
+[[nodiscard]] constexpr auto empty() const -> bool;
+[[nodiscard]] constexpr auto full()  const -> bool;
+constexpr static std::integral_constant<std::size_t, N> capacity{};
+```
+
+<Note>
+`capacity` is always `constexpr`, even when the queue is a non-constexpr
+function parameter.
+</Note>
+
+## Element access
+
+```cpp
+// Access the front element (oldest, next to be popped)
+[[nodiscard]] constexpr auto front()       -> T&;
+[[nodiscard]] constexpr auto front() const -> T const&;
+
+// Access the back element (most recently pushed)
+[[nodiscard]] constexpr auto back()        -> T&;
+[[nodiscard]] constexpr auto back()  const -> T const&;
+```
+
+Both `front()` and `back()` invoke the overflow policy's `check_pop` (since
+accessing an empty queue is an underflow condition).
+
+## Modifiers
+
+### `push`
+
+```cpp
+constexpr auto push(T const& value) -> T&;
+constexpr auto push(T&&      value) -> T&;
+```
+
+Appends an element at the back of the queue. Returns a reference to the newly
+inserted element. Invokes `OverflowPolicy::check_push` before inserting.
+
+### `pop`
+
+```cpp
+[[nodiscard]] constexpr auto pop() -> T;
+```
+
+Removes and returns the front element. Invokes `OverflowPolicy::check_pop` before
+removing.
+
+### `clear`
+
+```cpp
+constexpr auto clear() -> void;
+```
+
+Removes all elements. Resets internal indices.
+
+## Circular behaviour
+
+`cx_queue` uses circular indexing internally — push and pop indices wrap around
+when they reach the end of the underlying array. This means the queue can
+continuously accept new elements as long as elements are popped to make room.
+
+```cpp
+stdx::cx_queue<int, 3> q;
+q.push(1); q.push(2); q.push(3); // full
+q.pop();                          // removes 1, makes room
+q.push(4);                        // wraps around — still works
+```
+
+## Complete example
+
+```cpp
+#include <stdx/cx_queue.hpp>
+
+auto process_queue() {
+    stdx::cx_queue<int, 4> q;
+
+    q.push(10);
+    q.push(20);
+    q.push(30);
+
+    int a = q.front(); // 10 (not removed)
+    int b = q.pop();   // 10 (removed)
+    int c = q.pop();   // 20
+
+    // q now contains {30}, size == 1
+    return q.size();   // 1
+}
+```
+
+### With `unsafe_overflow_policy`
+
+```cpp
+#include <stdx/cx_queue.hpp>
+
+// Use unsafe policy for performance-critical code where
+// overflow is guaranteed not to occur by design
+stdx::cx_queue<int, 16, stdx::unsafe_overflow_policy> q;
+q.push(1);
+auto v = q.pop();
+```
+
+## Related
+
+- [cx_vector](/api/cx-vector)
+- [panic](/api/panic) — Invoked by `safe_overflow_policy` on overflow/underflow
+- [Containers guide](/guides/containers)

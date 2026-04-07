@@ -1,0 +1,163 @@
+---
+title: 'functional'
+description: 'Function object utilities: bind_front, bind_back, dereference, safe_identity, unary_plus, and with_result_of for lazy evaluation.'
+---
+
+`#include <stdx/functional.hpp>`
+
+Provides [`bind_front`](https://en.cppreference.com/w/cpp/utility/functional/bind_front)
+and [`bind_back`](https://en.cppreference.com/w/cpp/utility/functional/bind_front),
+along with several additional function objects and utilities.
+
+<Note>
+  Per [P2714](https://wg21.link/P2714) (C++26), `bind_front` and `bind_back`
+  accept a non-type template parameter for the bound function. This works for
+  function pointers in C++17 and also for lambda expressions in C++20 and later.
+</Note>
+
+---
+
+## `dereference`
+
+A function object that calls unary `operator*` on its argument, analogous to
+[`std::negate`](https://en.cppreference.com/w/cpp/utility/functional/negate).
+
+```cpp
+struct dereference_t {
+    template <typename T>
+    constexpr auto operator()(T&& t) const -> decltype(*std::forward<T>(t));
+};
+```
+
+A transparent specialisation for `void` is also provided (like
+[`std::negate<void>`](https://en.cppreference.com/w/cpp/utility/functional/negate_void)).
+
+**Example**
+
+```cpp
+#include <stdx/functional.hpp>
+#include <vector>
+#include <algorithm>
+
+int main() {
+    std::vector<int*> ptrs;
+    int a{1}, b{2}, c{3};
+    ptrs.push_back(&a); ptrs.push_back(&b); ptrs.push_back(&c);
+
+    // Dereference each pointer and print the value
+    std::for_each(ptrs.begin(), ptrs.end(),
+                  [](int* p) { return stdx::dereference_t{}(p); });
+}
+```
+
+---
+
+## `safe_identity`
+
+A function object similar in intent to
+[`std::identity`](https://en.cppreference.com/w/cpp/utility/functional/identity)
+— it returns its argument unchanged — but with a crucial difference: it never
+forwards rvalues as rvalue references, preventing dangling references.
+
+```cpp
+struct safe_identity_t {
+    template <typename T>
+    constexpr auto operator()(T&& t) const noexcept -> /* T& or T */;
+};
+
+constexpr inline safe_identity_t safe_identity{};
+```
+
+| Expression | `std::identity` result | `stdx::safe_identity` result |
+|---|---|---|
+| `(int lvalue)` | `int&` | `int&` |
+| `(int rvalue)` | `int&&` — may dangle | `int` — safe copy |
+
+**Example**
+
+```cpp
+#include <stdx/functional.hpp>
+
+int x{42};
+auto f() -> int { return 99; }
+
+decltype(auto) r1 = std::identity{}(x);        // int& — ok
+decltype(auto) r2 = std::identity{}(f());      // int&& — dangling!
+
+decltype(auto) r3 = stdx::safe_identity(x);    // int& — ok
+decltype(auto) r4 = stdx::safe_identity(f());  // int  — safe copy
+```
+
+<Note>
+  In the standard library the type is `std::identity` and you must construct an
+  instance. In stdx the type is `safe_identity_t` and `safe_identity` is a
+  `constexpr inline` variable ready to use without instantiation.
+</Note>
+
+---
+
+## `unary_plus`
+
+A function object that calls unary `operator+` on its argument, analogous to
+[`std::negate`](https://en.cppreference.com/w/cpp/utility/functional/negate).
+
+```cpp
+struct unary_plus_t {
+    template <typename T>
+    constexpr auto operator()(T&& t) const -> decltype(+std::forward<T>(t));
+};
+```
+
+A transparent specialisation for `void` is also provided.
+
+**Example — decay a function pointer to a plain pointer**
+
+```cpp
+#include <stdx/functional.hpp>
+
+void foo() {}
+
+// Lambdas are not function pointers; unary + decays a captureless
+// lambda to a plain function pointer where needed.
+auto fp = stdx::unary_plus_t{}([]{ return 42; });
+// decltype(fp) is int(*)()
+```
+
+---
+
+## `with_result_of`
+
+A class that enables lazy evaluation by wrapping a callable and implicitly
+converting to its return type only when the value is actually needed. It is
+particularly useful with `emplace`-style functions to achieve in-place
+construction.
+
+```cpp
+template <typename F>
+struct with_result_of {
+    explicit with_result_of(F f);
+    operator /* return type of F */() &&;
+};
+```
+
+**Example — in-place construction avoiding a temporary**
+
+```cpp
+#include <stdx/functional.hpp>
+#include <unordered_map>
+
+struct S { /* expensive to construct */ };
+auto make_S() -> S;
+
+std::unordered_map<int, S> m;
+
+// Constructs a temporary S, then move-constructs into the map:
+m.emplace(0, make_S());
+
+// Constructs S directly in-place thanks to RVO — no temporary:
+m.emplace(0, stdx::with_result_of{make_S});
+```
+
+`with_result_of` achieves in-place construction by deferring the evaluation of
+function arguments until the point where the value is actually used by the
+container's constructor.

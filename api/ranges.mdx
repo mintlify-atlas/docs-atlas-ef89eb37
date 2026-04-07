@@ -1,0 +1,59 @@
+---
+title: 'ranges'
+description: 'ranges polyfill: the stdx::range concept, satisfied by any type for which std::begin and std::end are defined.'
+---
+
+`#include <stdx/ranges.hpp>`
+
+Provides a single concept: `stdx::range`.
+
+---
+
+## `range`
+
+A type models the `stdx::range` concept when `std::begin` and `std::end` are
+both defined for it. This covers standard containers, C-style arrays, and any
+user-defined type that provides the two iterator-returning functions.
+
+```cpp
+namespace stdx {
+    template <typename T>
+    concept range = requires(T& t) {
+        std::begin(t);
+        std::end(t);
+    };
+}
+```
+
+**Example**
+
+```cpp
+#include <stdx/ranges.hpp>
+#include <array>
+#include <vector>
+
+// std::array models stdx::range
+static_assert(stdx::range<std::array<int, 4>>);
+
+// std::vector models stdx::range
+static_assert(stdx::range<std::vector<int>>);
+
+// C-style array models stdx::range
+static_assert(stdx::range<int[5]>);
+
+// A plain int does not model stdx::range
+static_assert(not stdx::range<int>);
+```
+
+**Example — constrained function**
+
+```cpp
+#include <stdx/ranges.hpp>
+#include <cstdio>
+
+template <stdx::range R>
+void print_size(R const& r) {
+    std::printf("size: %zu\n",
+                static_cast<std::size_t>(std::end(r) - std::begin(r)));
+}
+```

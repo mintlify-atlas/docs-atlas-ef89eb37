@@ -1,0 +1,84 @@
+---
+title: "Introduction"
+description: "What stdx is, its goals, dependencies, and the full list of available headers."
+---
+
+`stdx` is a header-only C++ library with four aims:
+
+- Enable using parts of the C++ standard library in versions earlier than when they were introduced, and where standard library implementations lag the standard
+- Provide a common interface across C++ versions so preprocessor directives in application code are minimized
+- Provide implementations of standard behaviour that are richer or more efficient — at either compile-time or runtime — than the standard versions
+- Provide useful functionality that is missing from the C++ standard but arguably belongs at a base level
+
+Everything is in the `stdx` namespace. Where suitable, functionality is grouped into headers whose names match the standard.
+
+## Dependencies
+
+`stdx` depends on three external libraries:
+
+| Dependency | Purpose |
+|---|---|
+| [boost mp11](https://www.boost.org/libs/mp11/) | Metaprogramming primitives |
+| [fmtlib](https://github.com/fmtlib/fmt) | Compile-time string formatting |
+| [baremetal-concurrency](https://github.com/intel/cpp-baremetal-concurrency/) | Atomic primitives |
+
+<Note>
+  `libfmt` is used at **compile-time only**. There is no runtime formatting in `stdx`.
+</Note>
+
+## Available headers
+
+| Header | Description |
+|---|---|
+| `algorithm.hpp` | Variadic `for_each`, `transform`, and friends |
+| `array.hpp` | Array utilities |
+| `atomic.hpp` | `stdx::atomic<T>` for embedded targets |
+| `atomic_bitset.hpp` | Lock-free atomic bitset |
+| `bit.hpp` | Bit manipulation polyfills |
+| `bitset.hpp` | Enhanced `std::bitset` |
+| `byterator.hpp` | Byte-level iterator |
+| `cached.hpp` | Lazily-evaluated cached values |
+| `call_by_need.hpp` | Call-by-need (lazy evaluation) |
+| `compiler.hpp` | Compiler detection and attribute macros |
+| `concepts.hpp` | Standard and non-standard concepts |
+| `ct_conversions.hpp` | Compile-time type/enum to string |
+| `ct_format.hpp` | Compile-time string formatting |
+| `ct_string.hpp` | Compile-time string NTTP |
+| `cx_map.hpp` | Fixed-capacity map |
+| `cx_multimap.hpp` | Fixed-capacity multimap |
+| `cx_queue.hpp` | Fixed-capacity queue |
+| `cx_set.hpp` | Fixed-capacity set |
+| `cx_vector.hpp` | Fixed-capacity vector |
+| `env.hpp` | Environment tag types |
+| `for_each_n_args.hpp` | Iterate over variadic argument packs |
+| `function_traits.hpp` | Extract arity and types from callables |
+| `functional.hpp` | `bind_front`, `bind_back`, `safe_identity`, `with_result_of` |
+| `intrusive_forward_list.hpp` | Singly-linked intrusive list |
+| `intrusive_list.hpp` | Doubly-linked intrusive list |
+| `iterator.hpp` | Iterator utilities |
+| `latched.hpp` | Write-once latched value |
+| `memory.hpp` | `to_address` polyfill |
+| `numeric.hpp` | Variadic `transform_reduce` |
+| `optional.hpp` | `stdx::optional` with tombstone traits |
+| `panic.hpp` | Customizable panic handler |
+| `pp_map.hpp` | Preprocessor map macro |
+| `priority.hpp` | Priority tag types for overload selection |
+| `ranges.hpp` | `stdx::range` concept |
+| `rollover.hpp` | Rollover arithmetic |
+| `span.hpp` | `stdx::span` polyfill |
+| `static_assert.hpp` | Enhanced `STATIC_ASSERT` with formatted messages |
+| `tuple.hpp` | Faster-compiling tuple with extended operations |
+| `tuple_algorithms.hpp` | Algorithms operating on tuples |
+| `tuple_destructure.hpp` | Structured bindings for tuple-like types |
+| `type_traits.hpp` | Type traits, `type_list`, `value_list`, and metaprogramming tools |
+| `udls.hpp` | User-defined literals |
+| `utility.hpp` | `overload`, `sized`, `type_map`, `ct<>`, and more |
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get stdx building in your project
+  </Card>
+  <Card title="Compiler Support" icon="microchip" href="/compiler-support">
+    GCC and Clang version requirements
+  </Card>
+</CardGroup>

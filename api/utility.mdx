@@ -1,0 +1,312 @@
+---
+title: "utility.hpp"
+description: "General-purpose utilities: type conversions, compile-time helpers, overload sets, size conversions, and compile-time type maps."
+---
+
+```cpp
+#include <stdx/utility.hpp>
+```
+
+## `as_unsigned` and `as_signed`
+
+Convert an integral type to its unsigned or signed counterpart via `std::make_unsigned_t` / `std::make_signed_t`. Neither function applies to `bool`.
+
+```cpp
+auto x = 1729;                 // int
+auto y = stdx::as_unsigned(x); // unsigned int
+auto z = stdx::as_signed(y);   // int
+```
+
+<Note>
+  Both functions are `[[nodiscard]]` and `constexpr`. Calling either with a
+  `bool` argument is a compile-time error.
+</Note>
+
+---
+
+## `ct`
+
+`ct` is a function template that lifts a compile-time value or type into a
+strong, structural type.
+
+<Tabs>
+  <Tab title="Integral / enum value">
+    ```cpp
+    constexpr auto x = stdx::ct<42>();   // std::integral_constant<int, 42>{}
+
+    enum struct E { A, B, C };
+    constexpr auto y = stdx::ct<E::A>(); // std::integral_constant<E, E::A>{}
+    ```
+  </Tab>
+  <Tab title="Type">
+    ```cpp
+    constexpr auto z = stdx::ct<int>(); // stdx::type_identity<int>{}
+    ```
+  </Tab>
+  <Tab title="String literal (C++20)">
+    ```cpp
+    constexpr auto s = stdx::ct<"Hello">(); // stdx::cts_t<"Hello">{}
+    ```
+
+    See [`ct_string`](/api/ct-string) for the `cts_t` type.
+  </Tab>
+</Tabs>
+
+---
+
+## `CX_VALUE`
+
+`CX_VALUE(expr)` wraps its argument in a constexpr callable so that a
+non-structural literal type can be passed as a non-type template argument. The
+value is retrieved by calling the resulting object.
+
+```cpp
+// std::string_view is not a structural type, so it cannot be a direct NTTP.
+// Wrap it with CX_VALUE:
+constexpr auto ts_value = CX_VALUE(std::string_view{});
+auto o = stdx::optional<std::string_view,
+                        stdx::tombstone_value<ts_value>>;
+```
+
+<Note>
+  Requires C++20. The wrapped type must still be a
+  [literal type](https://en.cppreference.com/w/cpp/named_req/LiteralType) but
+  does **not** need to be structural (i.e. it may have private members).
+</Note>
+
+---
+
+## `forward_like` and `forward_like_t`
+
+An implementation of
+[`std::forward_like`](https://en.cppreference.com/w/cpp/utility/forward_like)
+(C++23). Forwards `u` with the same value category and const-ness as `T`.
+
+```cpp
+static_assert(stdx::same_as<stdx::forward_like_t<int &, float>, float &>);
+static_assert(stdx::same_as<stdx::forward_like_t<int &&, float>, float &&>);
+static_assert(stdx::same_as<stdx::forward_like_t<int const &, float>, float const &>);
+```
+
+`forward_like_t<T, U>` is the type alias for the result of `forward_like<T>(declval<U>())`.
+
+---
+
+## `FWD`
+
+A macro that perfectly forwards its argument. Useful in C++17 generic lambdas
+where the template parameter name is not available.
+
+```cpp
+// C++20 explicit template head
+auto l20 = []<typename Arg>(Arg&& arg) {
+    return f(std::forward<Arg>(arg));
+};
+
+// C++17 equivalent using FWD
+auto l17 = [](auto&& arg) {
+    return f(FWD(arg));
+};
+```
+
+`FWD(x)` expands to `std::forward<decltype(x)>(x)`.
+
+---
+
+## `is_aligned_with`
+
+Returns `true` when a value or pointer is aligned to the alignment of type `T`.
+
+```cpp
+// Integer alignment checks
+static_assert(stdx::is_aligned_with<std::uint16_t>(0b1110)); // 14, divisible by 2
+static_assert(stdx::is_aligned_with<std::uint32_t>(0b1100)); // 12, divisible by 4
+static_assert(stdx::is_aligned_with<std::uint64_t>(0b1000)); // 8, divisible by 8
+
+// Pointer alignment check
+std::uint32_t i;
+assert(stdx::is_aligned_with<std::uint32_t>(&i));
+```
+
+`is_aligned_with<T>` is a constexpr callable (variable template holding a lambda). The argument must be an integral or pointer type.
+
+---
+
+## `make_integer_sequence` / `make_index_sequence` / `index_sequence_for`
+
+Drop-in replacements for their `std` counterparts that additionally implement
+the **tuple protocol**, making them usable with
+[tuple algorithms](/api/tuple-algorithms).
+
+```cpp
+// Works exactly like std::make_index_sequence in range-based contexts
+auto sum = []<std::size_t... Is>(std::index_sequence<Is...>) {
+    return (std::size_t{} + ... + Is);
+}(stdx::make_index_sequence<4>{}); // sum == 6
+
+// Via tuple protocol: each element is std::integral_constant<std::size_t, I>
+stdx::unrolled_for_each(
+    [](auto x) {
+        // x is std::integral_constant<std::size_t, I>
+        constexpr auto i = decltype(x)::value;
+    },
+    stdx::make_index_sequence<4>{});
+```
+
+<Note>
+  Each type derives from its `std` counterpart, so it is usable anywhere the
+  standard type is expected. The tuple protocol produces
+  `std::integral_constant<std::size_t, I>` values, which implicitly convert to
+  `std::size_t` at runtime and are usable at compile time via `::value`.
+</Note>
+
+```cpp
+// C++26: destructure into a pack
+auto [...Is] = stdx::make_index_sequence<4>{};
+constexpr auto ct_sum = (std::size_t{} + ... + decltype(Is)::value); // 6
+```
+
+---
+
+## `overload`
+
+A struct that inherits from all provided callables and exposes all of their
+`operator()` overloads. Commonly used with `std::visit`.
+
+```cpp
+auto f(std::variant<int, float, std::string> const& v) {
+    return std::visit(
+        stdx::overload{
+            [](std::string const& s) { return s; },
+            [](auto num)             { return std::to_string(num); }
+        }, v);
+}
+```
+
+---
+
+## `sized` — size conversion
+
+Convert an array extent from one integral element type to another without
+error-prone manual arithmetic.
+
+```cpp
+// How many uint32_ts are needed to hold N bytes?
+const auto dword_count = stdx::sized8{N}.in<std::uint32_t>();
+
+// How many uint64_ts are needed to hold M uint16_ts?
+const auto qword_count = stdx::sized16{M}.in<std::uint64_t>();
+
+// General form
+const auto sz = stdx::sized<T>{K}.template in<U>();
+```
+
+| Alias      | Equivalent to              |
+| ---------- | -------------------------- |
+| `sized8`   | `sized<std::uint8_t>`  |
+| `sized16`  | `sized<std::uint16_t>` |
+| `sized32`  | `sized<std::uint32_t>` |
+| `sized64`  | `sized<std::uint64_t>` |
+
+### UDL size conversion
+
+For compile-time sizes, use the `_z8` / `_z16` / `_z32` / `_z64` literals with
+`->` field access:
+
+```cpp
+using namespace stdx::literals;
+
+const auto n32  = 42_z8->z32;  // 42 bytes → uint32_ts = 11
+const auto n8   = 4_z32->z8;   // 4 uint32_ts → bytes  = 16
+const auto n64  = 16_z16->z64; // 16 uint16_ts → uint64_ts = 4
+```
+
+Any combination of `z8`, `z16`, `z32`, `z64` source and destination is
+supported.
+
+---
+
+## `type_map` — compile-time type lookup
+
+A compile-time key→value map built from `type_pair` entries.
+
+```cpp
+// Types A, B, X, Y need not be complete
+using M = stdx::type_map<stdx::type_pair<A, X>, stdx::type_pair<B, Y>>;
+using T = stdx::type_lookup_t<M, A>; // X
+using U = stdx::type_lookup_t<M, B>; // Y
+using Z = stdx::type_lookup_t<M, C>; // void (C not in map)
+
+// Optional third argument provides the default instead of void
+using W = stdx::type_lookup_t<M, C, int>; // int
+```
+
+### Pair and lookup aliases
+
+Convenience aliases exist for the four key/value combinations:
+
+| Pair alias  | Key    | Value  | Lookup alias            |
+| ----------- | ------ | ------ | ----------------------- |
+| `tt_pair`   | type   | type   | `type_lookup_t`         |
+| `tv_pair`   | type   | value  | `type_lookup_v`         |
+| `vt_pair`   | value  | type   | `value_lookup_t`        |
+| `vv_pair`   | value  | value  | `value_lookup_v`        |
+
+```cpp
+// Type → type
+using M1 = stdx::type_map<stdx::tt_pair<A, X>, stdx::tt_pair<B, Y>>;
+using T1 = stdx::type_lookup_t<M1, A>; // X
+
+// Type → value
+using M2 = stdx::type_map<stdx::tv_pair<A, 0>, stdx::tv_pair<B, 1>>;
+constexpr auto v2 = stdx::type_lookup_v<M2, A>; // 0
+
+// Value → type
+using M3 = stdx::type_map<stdx::vt_pair<0, X>, stdx::vt_pair<1, Y>>;
+using T3 = stdx::value_lookup_t<M3, 0>; // X
+
+// Value → value
+using M4 = stdx::type_map<stdx::vv_pair<0, 42>, stdx::vv_pair<1, 17>>;
+constexpr auto v4 = stdx::value_lookup_v<M4, 0>; // 42
+```
+
+### Reverse lookup
+
+All four lookup directions also support reverse lookup when values are unique:
+
+```cpp
+using M1 = stdx::type_map<stdx::tt_pair<A, X>, stdx::tt_pair<B, Y>>;
+using T1 = stdx::reverse_type_lookup_t<M1, X>; // A
+
+using M2 = stdx::type_map<stdx::tv_pair<A, 0>, stdx::tv_pair<B, 1>>;
+using T2 = stdx::reverse_value_lookup_t<M2, 0>; // A
+
+using M3 = stdx::type_map<stdx::vt_pair<0, X>, stdx::vt_pair<1, Y>>;
+constexpr auto v3 = stdx::reverse_type_lookup_v<M3, X>; // 0
+
+using M4 = stdx::type_map<stdx::vv_pair<0, 42>, stdx::vv_pair<1, 17>>;
+constexpr auto v4 = stdx::reverse_value_lookup_v<M4, 42>; // 0
+```
+
+---
+
+## `unreachable`
+
+An implementation of
+[`std::unreachable`](https://en.cppreference.com/w/cpp/utility/unreachable)
+(C++23). Marks a code path as provably unreachable; calling it is undefined
+behaviour.
+
+```cpp
+[[noreturn]] inline auto stdx::unreachable() -> void;
+```
+
+```cpp
+switch (direction) {
+    case Dir::North: return move_north();
+    case Dir::South: return move_south();
+    case Dir::East:  return move_east();
+    case Dir::West:  return move_west();
+}
+stdx::unreachable(); // direction is exhaustively handled above
+```
